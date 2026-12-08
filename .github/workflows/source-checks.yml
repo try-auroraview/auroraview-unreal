@@ -21,16 +21,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
         python: ['3.9', '3.11', '3.13']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: loonghao/vx@debe4f035713d28366ec0c322e0b87de2a25d2f2
+      - uses: loonghao/vx@4c2e8ef9cf118775a954555c7bed4ecdb7964e88
         with:
-          version: '0.9.34'
+          version: '0.9.38'
           cache: false
       - name: Check source, sdist and isolated installed SDK
         run: vx just@1.59.0 sdk-check ${{ matrix.python }} --output dist-sdk --report sdk-check.json
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
         python: ['3.9', '3.12']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

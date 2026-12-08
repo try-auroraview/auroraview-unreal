@@ -19,6 +19,7 @@ import uuid
 from concurrent.futures import Future, InvalidStateError, TimeoutError as FutureTimeoutError
 
 from ._workers import CallbackWorkers
+from ._protocol import decode_frame
 from .errors import AuroraViewError, ConnectionClosedError, ProtocolError, RemoteError
 
 MAX_FRAME_BYTES = 1024 * 1024
@@ -528,9 +529,7 @@ class Client:
                     text = raw.decode("utf-8-sig")
                     if not text.strip():
                         continue
-                    def reject_constant(value):
-                        raise ProtocolError("Non-JSON number in parent IPC frame: " + value)
-                    self._dispatch(json.loads(text, parse_constant=reject_constant))
+                    self._dispatch(decode_frame(text))
                 if len(buffer) >= MAX_FRAME_BYTES:
                     raise ProtocolError("Incoming parent IPC frame exceeds 1 MiB")
         except (OSError, UnicodeError, ValueError, TypeError, RecursionError, AuroraViewError) as error:

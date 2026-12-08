@@ -417,6 +417,21 @@ class PythonClientTests(unittest.TestCase):
                 client.call("test.echo", "x" * MAX_FRAME_BYTES)
             self.assertEqual(client.call("test.echo", "still usable"), "still usable")
 
+    def test_nesting_limit_counts_containers_and_preserves_string_content(self):
+        with Peer() as host, Client(host.port, TOKEN) as client:
+            payload = "[" * 1000 + '"escaped"' + "]" * 1000
+            for _ in range(63):
+                payload = [payload]
+            # The event envelope and its 63 data containers total 64 levels.
+            delivered = queue.Queue()
+            client.on("nested", delivered.put)
+            host.event("nested", payload)
+            self.assertEqual(delivered.get(timeout=2), payload)
+            pending = client.call_async("test.wait")
+            host.event("nested", [payload])
+            with self.assertRaises(ProtocolError):
+                pending.result(2)
+
     def test_frame_limit_counts_bom_crlf_and_handles_fragmented_utf8(self):
         with Peer() as host, Client(host.port, TOKEN) as client:
             frame = {"type": "event", "event": "boundary", "data": ""}

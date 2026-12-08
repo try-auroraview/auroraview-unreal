@@ -1,5 +1,10 @@
 # Python tools and native Unreal control
 
+The external client accepts at most 1 MiB per parent-IPC frame and 64 nested JSON
+containers, including the frame envelope. Nesting is checked independently of
+Python's parser recursion limit. A protocol violation closes the connection and
+fails pending calls before dispatching the frame.
+
 The stdlib-only `auroraview_unreal` client supports Python 3.9+ independently of Unreal's embedded Python. Install with `uv pip install ./python`, or add `python/` to PYTHONPATH. See [the complete example](../examples/python_tools.py).
 
 ## Shared tool declarations

@@ -100,7 +100,8 @@ def main():
         wheel, sdist = wheels[0], sdists[0]
         audit(wheel, sdist)
         environment = workspace / "installed"
-        venv.EnvBuilder(with_pip=False).create(environment)
+        # Unix standalone interpreters must retain their original stdlib location.
+        venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt").create(environment)
         python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         run("vx", "uv", "pip", "install", "--python", str(python), "--no-index",
             "--no-deps", str(wheel))

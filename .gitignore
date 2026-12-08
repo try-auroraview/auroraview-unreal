@@ -4,3 +4,6 @@ Saved/
 __pycache__/
 *.pyc
 build/
+*.egg-info/
+dist-sdk/
+sdk-check.json

@@ -9,9 +9,7 @@ forcibly stop a user thread.
 
 import inspect
 import json
-import logging
 import math
-import queue
 import socket
 import threading
 import time
@@ -20,12 +18,14 @@ import typing
 import uuid
 from concurrent.futures import Future, InvalidStateError, TimeoutError as FutureTimeoutError
 
+from ._workers import CallbackWorkers
+from .errors import AuroraViewError, ConnectionClosedError, ProtocolError, RemoteError
+
 MAX_FRAME_BYTES = 1024 * 1024
 RPC_EVENT = "__auroraview_rpc"
 RESULT_EVENT = "__auroraview_call_result"
 RPC_PROTOCOL = "auroraview.unreal/1"
 _ABSENT = object()
-_LOG = logging.getLogger(__name__)
 
 
 def _complete(future, *, result=None, error=None):
@@ -37,76 +37,6 @@ def _complete(future, *, result=None, error=None):
     except InvalidStateError:
         # Cancellation can race a reply, timeout or disconnect on another thread.
         pass
-
-
-class AuroraViewError(Exception):
-    """Base exception for client and remote failures."""
-
-
-class ProtocolError(AuroraViewError):
-    """The peer violated the negotiated wire contract."""
-
-
-class ConnectionClosedError(AuroraViewError):
-    """The connection closed before an operation completed."""
-
-
-class RemoteError(AuroraViewError):
-    def __init__(self, name, message, code=None, data=None):
-        super().__init__(message)
-        self.name, self.message, self.code, self.data = name, message, code, data
-
-
-class _Workers:
-    """Fixed worker count and bounded waiting queue, including event callbacks."""
-
-    def __init__(self, count, capacity, name):
-        self._queue = queue.Queue(maxsize=capacity)
-        self._stopped = threading.Event()
-        self.threads = [threading.Thread(target=self._run, name=name + "-worker-" + str(i), daemon=True)
-                        for i in range(count)]
-        for thread in self.threads:
-            thread.start()
-
-    def submit(self, function):
-        if self._stopped.is_set():
-            return False
-        try:
-            self._queue.put_nowait(function)
-            return True
-        except queue.Full:
-            return False
-
-    def _run(self):
-        while not self._stopped.is_set():
-            try:
-                function = self._queue.get(timeout=0.05)
-            except queue.Empty:
-                continue
-            try:
-                if not self._stopped.is_set():
-                    function()
-            except BaseException:
-                # Script exits belong to that callback, not to the worker pool.
-                _LOG.exception("AuroraView Python callback failed")
-            finally:
-                self._queue.task_done()
-
-    def stop(self):
-        self._stopped.set()
-        while True:
-            try:
-                self._queue.get_nowait()
-                self._queue.task_done()
-            except queue.Empty:
-                break
-
-    def join(self, deadline):
-        current = threading.current_thread()
-        for thread in self.threads:
-            if thread is not current:
-                thread.join(max(0, deadline - time.monotonic()))
-        return [thread.name for thread in self.threads if thread is not current and thread.is_alive()]
 
 
 def _schema(annotation):
@@ -205,7 +135,7 @@ class Client:
         self._max_pending = max_pending
         self._socket = socket.create_connection((host, port), timeout=self.timeout)
         self._socket.settimeout(0.1)
-        self._workers = _Workers(max_workers, max_queued, "auroraview-" + self.child_id)
+        self._workers = CallbackWorkers(max_workers, max_queued, "auroraview-" + self.child_id)
         self._reader = threading.Thread(target=self._read_loop, name="auroraview-" + self.child_id + "-reader", daemon=True)
         try:
             self._send({"type": "hello", "protocol": 1, "child_id": self.child_id,

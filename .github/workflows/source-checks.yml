@@ -14,6 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python-sdk:
+    name: Independent Python SDK (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.9', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: loonghao/vx@debe4f035713d28366ec0c322e0b87de2a25d2f2
+        with:
+          version: '0.9.34'
+          cache: false
+      - name: Check source, sdist and isolated installed SDK
+        run: vx just@1.59.0 sdk-check ${{ matrix.python }} --output dist-sdk --report sdk-check.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: python-sdk-${{ matrix.os }}-${{ matrix.python }}
+          path: |
+            dist-sdk/*
+            sdk-check.json
+          if-no-files-found: error
+
   source-contracts:
     name: Static, mailbox and bridge checks
     runs-on: ubuntu-latest

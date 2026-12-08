@@ -74,8 +74,9 @@ class BuildEnvironmentTests(unittest.TestCase):
             output = Path(directory)
             log_path = output / 'uat.log'
             overrides = builder.build_environment({'version': '5.8'}, output)
-            with patch.dict(builder.os.environ, {'DOTNET_SYSTEM_NET_DISABLEIPV6': '1'}):
-                with patch.object(builder.os, 'name', 'nt'), patch.object(builder.subprocess, 'run') as run:
+            environment = dict(builder.os.environ, DOTNET_SYSTEM_NET_DISABLEIPV6='1')
+            with patch.object(builder, 'os', SimpleNamespace(name='nt', environ=environment)):
+                with patch.object(builder.subprocess, 'run') as run:
                     run.return_value.returncode = 0
                     self.assertEqual(builder.run_uat(['RunUAT.bat'], output, log_path, overrides), 0)
                 self.assertEqual(run.call_args.kwargs['env']['DOTNET_SYSTEM_NET_DISABLEIPV6'], '0')

@@ -1,6 +1,7 @@
 """External SDK acceptance against a real loopback parent-IPC peer."""
 import copy
 import json
+import os
 from pathlib import Path
 import queue
 import socket
@@ -13,7 +14,12 @@ from concurrent.futures import Future
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "python"))
+if os.environ.get("AURORAVIEW_UNREAL_TEST_INSTALLED") != "1":
+    sys.path.insert(0, str(ROOT / "python"))
+else:
+    import auroraview_unreal
+    if not Path(auroraview_unreal.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+        raise RuntimeError("Installed SDK tests must import from the isolated environment")
 from auroraview_unreal import Client, ConnectionClosedError, ProtocolError, RemoteError, AuroraViewError
 from auroraview_unreal.client import MAX_FRAME_BYTES
 
@@ -484,7 +490,7 @@ class PythonClientTests(unittest.TestCase):
                 raise SystemExit("event aborted")
             client.on("abort", abort)
             client.on("after.abort", lambda _: complete.set())
-            with self.assertLogs("auroraview_unreal.client", level="ERROR"):
+            with self.assertLogs("auroraview_unreal", level="ERROR"):
                 host.event("abort", None)
                 host.event("after.abort", None)
                 self.assertTrue(complete.wait(1))

@@ -53,6 +53,14 @@ The shared control surface discovers loaded worlds, actors, objects, properties 
 
 The Game validator runs headlessly with NullRHI, except UE 5.5 uses offscreen D3D11 to avoid an engine Nanite shutdown fault. Rendered Game CEF acceptance is a separate gate. Manual docking/drag destination behavior also remains separate. See [version policy](docs/version-validation.md), [architecture](docs/architecture.md), [acceptance history](docs/acceptance.md) and [native showcase](docs/native-showcase.md).
 
+The independent external Python SDK has its own gate: `vx just@1.59.0 sdk-check`.
+It builds a wheel from the sdist, audits the package and MIT notice, and runs the
+same loopback Sync/RPC, Signal/event, bounded-worker and shutdown contracts from
+both source and a fresh isolated wheel installation. The base installation has no
+third-party dependencies. CI runs this gate on Windows and Linux with Python
+3.9, 3.11 and 3.13. These peer-based tests do not prove Unreal GameThread delivery,
+CEF rendering, or Editor/Runtime compilation; the native gates above remain required.
+
 The original AuroraView Core assets stay byte-for-byte pinned to `11b3a29ad95a46cb22aaa604614de16da16bfc22`, with MIT notice and SHA-256 manifest. UE4's Chromium 59 uses reproducibly generated legacy bundles; UE5 uses the original assets. The engine supplies its own CEF binaries. DLLs cannot be shared across engine minors, BuildIds or architectures. Dynamic module reload remains disabled.
 
 [Upstream integration and splitting](docs/upstream-integration.md) records the existing AuroraView contract/adapter extraction and the remaining concrete factory and UE integration work. This repository keeps Unreal lifecycle, native widgets, thread affinity and packaging in the Unreal adapter.

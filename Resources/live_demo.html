@@ -64,11 +64,12 @@ The payload includes false and 0.</pre>
 <script>
 (function () {
   'use strict';
-  var core = null, connecting = false, connected = false, ready = false, busy = false;
-  var pendingEvent = null, eventSequence = 0, emittedReady = false, closed = false, readyRetry = null;
+  var client = window.AuroraViewSDK.createAuroraView(), connecting = false, connected = false, ready = false, busy = false;
+  var eventRequest = client.signal('demo:event.request');
+  var pendingEvent = null, eventSequence = 0, emittedReady = false, closed = false;
   var animationCount = 0, animationRequest = null, animationStart = null, animationFrames = 0, animationTicks = 0;
   var animationCanvas = document.getElementById('refresh-canvas'), animationContext = animationCanvas.getContext('2d');
-  var unsubscribers = [], ids = ['height-range', 'lift-cube', 'reset-scene', 'multiply-left', 'multiply-right', 'multiply-call', 'multiply-invoke', 'event-message', 'event-send'];
+  var signals = [], ids = ['height-range', 'lift-cube', 'reset-scene', 'multiply-left', 'multiply-right', 'multiply-call', 'multiply-invoke', 'event-message', 'event-send'];
   function element(id) { return document.getElementById(id); }
   function text(id, value) { element(id).textContent = String(value); }
   function badge(id, value, state) { text(id, value); element(id).setAttribute('data-state', state); }
@@ -95,7 +96,7 @@ The payload includes false and 0.</pre>
   function clock() { return window.performance && typeof window.performance.now === 'function' ? window.performance.now() : Date.now(); }
   function request(method, params, invoke) {
     var started = clock();
-    return Promise.resolve().then(function () { return invoke ? core.invoke(method, params) : core.call(method, params); }).then(function (result) {
+    return Promise.resolve().then(function () { return invoke ? client.invoke(method, params) : client.call(method, params); }).then(function (result) {
       var elapsed = clock() - started;
       if (finiteNumber(elapsed) && elapsed >= 0) text('bridge-rtt', elapsed.toFixed(1) + ' ms · ' + method);
       return result;
@@ -149,7 +150,7 @@ The payload includes false and 0.</pre>
     renderScene(status.scene); text('engine-version', status.engine_version); text('host-context', status.context); text('host-pid', status.pid); text('python-version', status.python_version);
     ready = true; badge('python-badge', 'PYTHON · READY', 'ready'); text('status-note', 'Connected to the actual Unreal scene. Choose an action.');
   }
-  function evidence(action, result) { core.send_event('demo:browser.result', {action: action, result: result}); }
+  function evidence(action, result) { client.emit('demo:browser.result', {action: action, result: result}); }
   function run(action, method, params, accept, invoke) {
     if (!ready || busy) return;
     busy = true; controls();
@@ -163,7 +164,7 @@ The payload includes false and 0.</pre>
     busy = true; controls();
     request('demo.status', {}, false).then(function (status) {
       renderStatus(status); activity('Unreal ' + status.engine_version + ' / ' + status.context + ' / PID ' + status.pid + ' / Python ' + status.python_version, 'success');
-      if (!emittedReady) { core.send_event('demo:browser.ready', status); emittedReady = true; }
+      if (!emittedReady) { client.emit('demo:browser.ready', status); emittedReady = true; }
     }).catch(function (error) {
       ready = false; badge('python-badge', 'PYTHON · ERROR', 'error'); failure('demo.status', error);
     }).then(function () { busy = false; controls(); });
@@ -180,18 +181,12 @@ The payload includes false and 0.</pre>
     text('event-result', JSON.stringify(reply)); evidence('demo:event.reply', reply);
     activity('Python event reply matched nonce; false and 0 preserved.', 'success'); text('status-note', 'Bidirectional event round trip confirmed.'); controls();
   }
-  function subscribe(name, handler) { var unsubscribe = core.on(name, handler); if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe); }
+  function subscribe(name, handler) { var signal = client.signal(name); signal.connect(handler); signals.push(signal); }
   function start() {
-    if (readyRetry !== null) { clearTimeout(readyRetry); readyRetry = null; }
     if (closed || connecting || connected) return;
-    // Core replaces its startup stub. Waiting on that discarded stub can leave
-    // its Promise unresolved, so call whenReady only on the installed Core.
-    if (!window.auroraview || window.auroraview._isStub || typeof window.auroraview.whenReady !== 'function') { readyRetry = setTimeout(start, 10); return; }
     connecting = true;
-    Promise.resolve().then(function () { return window.auroraview.whenReady(); }).then(function (installed) {
+    client.whenReady({timeoutMs: 10000}).then(function () {
       if (closed) return;
-      core = installed || window.auroraview;
-      if (!core || typeof core.call !== 'function' || typeof core.invoke !== 'function' || typeof core.on !== 'function' || typeof core.send_event !== 'function') throw new Error('Required AuroraView Core APIs are unavailable');
       connected = true; connecting = false; badge('bridge-badge', 'BRIDGE · READY', 'ready');
       subscribe('demo:event.reply', eventReply);
       subscribe('demo:scene', function (scene) { try { renderScene(scene); activity('Native scene event → height ' + scene.height + ' cm / revision ' + scene.revision, 'success'); } catch (error) { failure('demo:scene', error); } });
@@ -230,8 +225,12 @@ The payload includes false and 0.</pre>
       pendingEvent = null; text('event-state', 'NO REPLY'); element('event-result').setAttribute('data-state', 'error');
       text('event-result', 'No matching Python reply arrived within 8 seconds.'); failure('demo:event.reply', new Error('Event acknowledgement timed out')); controls();
     }, 8000);
-    try { core.send_event('demo:event.request', {nonce: nonce, message: message, false_value: false, zero: 0}); activity('Browser event sent; awaiting Python acknowledgement.'); }
-    catch (error) { clearTimeout(pendingEvent.timer); pendingEvent = null; text('event-state', 'SEND FAILED'); failure('demo:event.request', error); }
+    eventRequest.emit({nonce: nonce, message: message, false_value: false, zero: 0}).then(function () {
+      if (!closed) activity('Browser event sent; awaiting Python acknowledgement.');
+    }).catch(function (error) {
+      if (closed || !pendingEvent || pendingEvent.nonce !== nonce) return;
+      clearTimeout(pendingEvent.timer); pendingEvent = null; text('event-state', 'SEND FAILED'); failure('demo:event.request', error); controls();
+    });
     controls();
   };
   element('refresh-status').onclick = refresh;
@@ -245,12 +244,10 @@ The payload includes false and 0.</pre>
     cancelAnimation();
     if (animationCount) { text('browser-fps', 'Waiting for a visible 1 s sample'); text('animation-state', document.hidden ? 'Paused · page hidden' : 'Resuming local animation'); resumeAnimation(); }
   });
-  window.addEventListener('auroraviewready', start);
   window.addEventListener('beforeunload', function () {
     closed = true; ready = false; if (pendingEvent) clearTimeout(pendingEvent.timer);
     setAnimation(0); element('animation-light').disabled = true; element('animation-heavy').disabled = true; element('animation-off').disabled = true;
-    if (readyRetry !== null) { clearTimeout(readyRetry); readyRetry = null; }
-    unsubscribers.forEach(function (unsubscribe) { unsubscribe(); }); controls();
+    signals.forEach(function (signal) { signal.disconnect(); }); eventRequest.disconnect(); controls();
   });
   activity('Page opened. Waiting for the real bridge and demo.status.'); controls(); start();
 })();

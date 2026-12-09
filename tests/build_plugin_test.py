@@ -185,9 +185,18 @@ class BuildPluginTests(unittest.TestCase):
         core = source / 'ThirdParty/AuroraViewCore'
         write(core / 'bridge.js', '// bridge asset fixture\n')
         write(core / 'LICENSE', 'MIT License\nfixture\n')
-        manifest = {'license': 'MIT', 'files': {'bridge.js': {
+        manifest = {'license': 'MIT', 'repository': 'https://github.com/try-auroraview/auroraview',
+            'commit': '0' * 40, 'files': {'bridge.js': {
             'sha256': hashlib.sha256((core / 'bridge.js').read_bytes()).hexdigest()}}}
         write(core / 'manifest.json', json.dumps(manifest))
+        sdk = source / 'Resources/sdk'
+        write(sdk / 'auroraview.js', '// synthetic public SDK fixture\n')
+        write(sdk / 'LICENSE', 'MIT License\nfixture\n')
+        write(sdk / 'manifest.json', json.dumps({'schema_version': 1, 'package': '@auroraview/sdk',
+            'version': '0.0.0', 'repository': 'https://github.com/try-auroraview/auroraview',
+            'commit': '0' * 40, 'target': 'chrome59', 'files': {
+                name: {'sha256': hashlib.sha256((sdk / name).read_bytes()).hexdigest()}
+                for name in ('auroraview.js', 'LICENSE')}}))
         write(engine / 'Engine/Build/Build.version', json.dumps({
             'MajorVersion': 5, 'MinorVersion': 7, 'PatchVersion': 0,
             'Changelist': 12345, 'CompatibleChangelist': 12345}))
@@ -394,6 +403,20 @@ class BuildPluginTests(unittest.TestCase):
         write(self.core / 'manifest.json', json.dumps({'files': {'../escape.js': {'sha256': 'unused'}}}))
         self.assert_failed(self.build(), 'Invalid Core manifest asset path')
         self.runner.assert_not_called()
+
+    def test_modified_web_sdk_is_rejected_before_native_build(self):
+        write(self.source / 'Resources/sdk/auroraview.js', '// modified SDK\n')
+        self.assert_failed(self.build(), 'Pinned Web SDK hash mismatch')
+        self.runner.assert_not_called()
+
+    def test_missing_web_sdk_license_is_rejected_before_native_build(self):
+        (self.source / 'Resources/sdk/LICENSE').unlink()
+        self.assert_failed(self.build(), 'Invalid shared Web SDK')
+        self.runner.assert_not_called()
+
+    def test_packaged_web_sdk_must_match_the_source_artifact(self):
+        self.mutate_package = lambda package: write(package / 'Resources/sdk/auroraview.js', '// wrong SDK\n')
+        self.assert_failed(self.build(), 'Packaged asset hash mismatch')
 
     def test_nonzero_uat_exit_cannot_pass_with_existing_dll(self):
         self.uat_exit_code = 6

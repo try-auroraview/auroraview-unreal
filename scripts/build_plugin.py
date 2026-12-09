@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 import preflight_engine
+from sync_web_sdk import check as check_web_sdk
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,6 +161,10 @@ def source_assets(source):
             raise BuildError('Core MIT license is absent or invalid')
     except OSError as error:
         raise BuildError('Core MIT license is absent') from error
+    try:
+        check_web_sdk(source)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise BuildError(f'Invalid shared Web SDK: {error}') from error
     files = tree_files(source / 'Resources', source)
     files.update(tree_files(core, source))
     if not (source / 'LICENSE').is_file():

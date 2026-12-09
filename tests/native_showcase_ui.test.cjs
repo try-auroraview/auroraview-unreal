@@ -9,7 +9,8 @@ function setup(){
  class Element{constructor(){this.children=[];this.value='';this.disabled=false;}set id(v){this._id=v;elements.set(v,this);}get id(){return this._id;}get firstChild(){return this.children[0]||null;}append(...items){this.children.push(...items);}removeChild(item){this.children.splice(this.children.indexOf(item),1);}setAttribute(){}set innerHTML(v){throw Error('Unsafe raw HTML write: '+v);}}
  const document={createElement:()=>new Element(),getElementById(id){if(!elements.has(id))elements.set(id,new Element());return elements.get(id);}};
  let reply=state();
- const context=vm.createContext({document,addEventListener:(n,f)=>events[n]=f,auroraview:{on:(n,f)=>subscriptions[n]=f,call:async(method,params)=>{calls.push({method,params});return typeof reply==='function'?reply(method,params):reply;}},console});
+ const client={whenReady:()=>new Promise(resolve=>events.auroraviewready=()=>resolve(client)),signal:name=>({connect:slot=>subscriptions[name]=slot,disconnect:()=>delete subscriptions[name]}),call:async(method,params)=>{calls.push({method,params});return typeof reply==='function'?reply(method,params):reply;}};
+ const context=vm.createContext({document,window:{AuroraViewSDK:{createAuroraView:()=>client}},addEventListener:(n,f)=>events[n]=f,console});
  new vm.Script(script,{filename:'actual-native_showcase.html'}).runInContext(context);
  return {elements,events,subscriptions,calls,setReply:v=>reply=v,ready:async()=>{events.auroraviewready();await flush();}};
 }

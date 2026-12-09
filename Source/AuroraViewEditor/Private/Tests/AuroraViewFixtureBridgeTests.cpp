@@ -57,17 +57,17 @@ bool FAuroraViewFixtureBridge::RunTest(const FString&)
     State->Host = MakeShared<FAuroraViewNativeShowcase>(Module, FixtureView);
     GEditor->SelectNone(false, true, false); GEditor->SelectActor(Actors[0].Get(), true, true);
     const FString Html = TEXT("<h1>Actual CEF → typed native fixture → CEF</h1><script>")
-        TEXT("addEventListener('auroraviewready',async()=>{try{let pushed=false;")
-        TEXT("auroraview.on('showcase.state',s=>{pushed=s.gameThread===true;});")
-        TEXT("const s=await auroraview.call('showcase.subscribe',{});const a=s.actors.find(x=>x.selected);")
+        TEXT("(async()=>{const client=AuroraViewSDK.createAuroraView();try{await client.whenReady();let pushed=false;")
+        TEXT("const updates=client.signal('showcase.state');updates.connect(s=>{pushed=s.gameThread===true;});")
+        TEXT("const s=await client.call('showcase.subscribe',{});const a=s.actors.find(x=>x.selected);")
         TEXT("const next=JSON.parse(JSON.stringify(a.transform));next.location[0]+=50;")
-        TEXT("const edited=await auroraview.call('showcase.setTransform',{actorId:a.id,expected:a.transform,transform:next});")
-        TEXT("const native=await auroraview.call('test.checkNative',{});")
-        TEXT("const restored=await auroraview.call('showcase.restoreTransform',{});")
+        TEXT("const edited=await client.call('showcase.setTransform',{actorId:a.id,expected:a.transform,transform:next});")
+        TEXT("const native=await client.call('test.checkNative',{});")
+        TEXT("const restored=await client.call('showcase.restoreTransform',{});")
         TEXT("await new Promise(r=>setTimeout(r,600));")
-        TEXT("await auroraview.call('test.report',{ok:edited.transformMatched===true&&native===true&&pushed&&")
+        TEXT("updates.disconnect();await client.call('test.report',{ok:edited.transformMatched===true&&native===true&&pushed&&")
         TEXT("restored.actors.find(x=>x.id===a.id).transform.location[0]===a.transform.location[0]});")
-        TEXT("}catch(e){auroraview.call('test.report',{ok:false,error:e.message});}});</script>");
+        TEXT("}catch(e){client.call('test.report',{ok:false,error:e.message});}})();</script>");
     if (!State->Host->Start(Html, Error)) { AddError(Error); State->Host->Stop(); Module.Remove(FixtureView); return false; }
     Module.BindCall(FixtureView, TEXT("test.checkNative"), [State](const TSharedPtr<FJsonValue>&)
     {

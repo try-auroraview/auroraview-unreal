@@ -11,9 +11,10 @@ const core = fs.readFileSync(path.join(root, coreDirectory, 'event_bridge.js'), 
 const stub = fs.readFileSync(path.join(root, coreDirectory, 'bridge_stub.js'), 'utf8');
 const transport = fs.readFileSync(path.join(root, 'Resources/ue_transport.js'), 'utf8');
 const bootstrap = fs.readFileSync(path.join(root, 'Resources/ue_bootstrap.js'), 'utf8');
+const sdk = fs.readFileSync(path.join(root, 'Resources/sdk/auroraview.js'), 'utf8');
 
 function host(native = () => Promise.resolve(true), options = {}) {
-  const events = new Map(), timers = new Map(), wire = [], readySignals = [];
+  const events = new Map(), timers = new Map(), intervals = new Map(), wire = [], readySignals = [];
   let timer = 0;
   const win = {
     location: {href: 'https://auroraview.invalid/test/index.html'},
@@ -34,9 +35,12 @@ function host(native = () => Promise.resolve(true), options = {}) {
     console: {log(){}, warn(){}, error(){}, debug(){}},
     CustomEvent: class {constructor(type, detail){this.type=type;this.detail=detail;}},
     setTimeout(fn, delay) {const id=++timer;timers.set(id,{fn,delay});return id;},
-    clearTimeout(id) {timers.delete(id);}, setInterval(){}, clearInterval(){},
+    clearTimeout(id) {timers.delete(id);},
+    setInterval(fn, delay) {const id=++timer;intervals.set(id,{fn,delay});return id;},
+    clearInterval(id) {intervals.delete(id);},
     Element: class {}, getComputedStyle(){return {getPropertyValue(){return '';}};}
   });
+  if (variant === 'chrome59') vm.runInContext('globalThis = undefined; Array.prototype.flatMap = undefined;', context);
   function installTransport() {
     vm.runInContext(transport, context);
     return win.__auroraviewInstallUETransport('session-token');
@@ -44,6 +48,8 @@ function host(native = () => Promise.resolve(true), options = {}) {
   if (!options.noTransport) assert.equal(installTransport(), !options.frame);
   if (!options.noCore) vm.runInContext(core, context);
   return {win, wire, readySignals, timers, context, installTransport,
+    sdk() {vm.runInContext(sdk, context);return context.AuroraViewSDK.createAuroraView();},
+    tick() {for (const task of intervals.values()) task.fn();},
     result(id, result) {win.auroraview.trigger('__auroraview_call_result', {id,ok:true,result});},
     event(name) {win.dispatchEvent({type:name});}
   };
@@ -213,5 +219,66 @@ test('retained startup whenReady resolves immediately after Core is ready', asyn
   vm.runInContext(stub,h.context); vm.runInContext(bootstrap,h.context);
   const wait=h.win.auroraview.whenReady; vm.runInContext(core,h.context);
   assert.equal(await wait(),h.win.auroraview);
+});
+
+test('public SDK calls and invokes use the UE transport and preserve structured errors', async () => {
+  const h=host(), client=h.sdk();
+  assert.equal(await client.whenReady(),client);
+  const call=client.call('api.echo',{false_value:false,zero:0});
+  h.result(callMessage(h).id,{false_value:false,zero:0});
+  assert.deepEqual(await call,{false_value:false,zero:0});
+  const invoked=client.invoke('tools.echo',{value:1}), message=h.wire.at(-1).payload;
+  assert.equal(message.type,'invoke');
+  h.win.auroraview.trigger('__invoke_result__',{id:message.id,ok:false,error:{name:'ToolError',code:'E_TOOL',message:'expected'}});
+  await assert.rejects(invoked,error=>error.name==='ToolError'&&error.code==='E_TOOL');
+});
+
+test('SDK signal owners disconnect independently and once slots are reentrant-safe', async () => {
+  const h=host(), client=h.sdk(), owner=client.signal('scene.changed'), sibling=client.signal('scene.changed');
+  const values=[],others=[];
+  owner.connect(value=>values.push(value));
+  owner.connect(()=>h.win.auroraview.trigger('scene.changed',0),{once:true});
+  sibling.connect(value=>others.push(value));
+  h.win.auroraview.trigger('scene.changed',false);
+  owner.disconnect(); h.win.auroraview.trigger('scene.changed','after-close');
+  assert.deepEqual(values,[false,0]); assert.deepEqual(others,[0,false,'after-close']);
+  sibling.disconnect();
+  await client.signal('scene.request').emit({false_value:false,zero:0});
+  const message=h.wire.at(-1);
+  assert.equal(message.token,'session-token');
+  assert.deepEqual(message.payload,{type:'event',event:'scene.request',detail:{false_value:false,zero:0}});
+});
+
+test('SDK readiness follows stub replacement and signal delivery without frontend polling', async () => {
+  const h=host(undefined,{noCore:true});
+  vm.runInContext(stub,h.context);vm.runInContext(bootstrap,h.context);
+  const client=h.sdk(), signal=client.signal('selection');let received=0;
+  signal.connect(()=>received++);
+  const ready=client.whenReady({timeoutMs:200});
+  vm.runInContext(core,h.context);h.tick();await ready;
+  h.win.auroraview.trigger('selection',false);assert.equal(received,1);
+  assert.equal(h.sdk(),client,'Reinjecting the SDK must preserve its client and emitter');
+  h.win.auroraview.trigger('selection',0);assert.equal(received,2);signal.disconnect();
+});
+
+test('SDK reports timeout, transport rejection and native disconnect through shared APIs', async () => {
+  const waiting=host(undefined,{noCore:true}), client=waiting.sdk();
+  const ready=client.whenReady({timeoutMs:7});
+  [...waiting.timers.values()].find(task=>task.delay===7).fn();
+  await assert.rejects(ready,error=>error.name==='TimeoutError');
+  const rejected=host(()=>Promise.resolve(false));
+  await assert.rejects(rejected.sdk().call('api.echo'),error=>error.code==='TRANSPORT_REJECTED');
+  const active=host(), api=active.sdk(), pending=api.call('api.echo');
+  active.win.auroraview.trigger('backend_error',{message:'connection lost: Unreal closed'});
+  await assert.rejects(pending,error=>error.code==='CANCELLED');
+  await assert.rejects(api.call('api.echo'),error=>error.code==='BACKEND_UNAVAILABLE');
+});
+
+test('public SDK clients and signal slots stay local to their browser document', () => {
+  const first=host(),second=host(),a=first.sdk(),b=second.sdk();
+  assert.notEqual(a,b);let count=0;
+  a.signal('selection').connect(()=>count++);
+  second.win.auroraview.trigger('selection',true);assert.equal(count,0);
+  first.win.auroraview.trigger('selection',true);assert.equal(count,1);
 });
 }

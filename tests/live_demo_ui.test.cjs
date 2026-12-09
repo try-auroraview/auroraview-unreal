@@ -54,6 +54,21 @@ function setup(options = {}) {
     send_event(name, detail) { sends.push({name, detail: plain(detail)}); }
   };
   const win = {addEventListener(name, handler) { (windowEvents[name] || (windowEvents[name] = [])).push(handler); }, performance: {now: () => now}};
+  // The page consumes the public SDK contract. Actual SDK/Core/UE wire behavior
+  // is exercised independently by bridge.test.cjs with both bridge variants.
+  let finishReady;
+  const client = {
+    call: core.call, invoke: core.invoke, emit: core.send_event,
+    whenReady() {
+      if (!win.auroraview || win.auroraview._isStub) return new Promise(resolve => { finishReady = resolve; });
+      return core.whenReady().then(() => client);
+    },
+    signal(name) {
+      return {connect: handler => core.on(name, handler), disconnect: () => { delete subscriptions[name]; },
+        emit: data => Promise.resolve().then(() => client.emit(name, data))};
+    }
+  };
+  win.AuroraViewSDK = {createAuroraView: () => client};
   if (!options.noRaf) {
     win.requestAnimationFrame = callback => { const id = ++animationId; animationRequests.set(id, callback); return id; };
     win.cancelAnimationFrame = id => animationRequests.delete(id);
@@ -67,9 +82,9 @@ function setup(options = {}) {
     advance(milliseconds) { now += milliseconds; },
     frame(timestamp) { assert.equal(animationRequests.size, 1); const [id, callback] = [...animationRequests][0]; animationRequests.delete(id); callback(timestamp); },
     visibility(hidden) { document.hidden = hidden; for (const handler of documentEvents.visibilitychange || []) handler(); },
-    replaceBridge() { win.auroraview = core; },
+    replaceBridge() { win.auroraview = core; if (finishReady) finishReady(client); },
     setResponse(value) { response = value; },
-    async install() { win.auroraview = core; for (const handler of windowEvents.auroraviewready || []) handler(); await flush(); },
+    async install() { win.auroraview = core; if (finishReady) finishReady(client); await flush(); },
     async click(id) { assert.equal(elements.get(id).disabled, false, id + ' is enabled'); elements.get(id).onclick(); await flush(); },
     event(name, detail) { subscriptions[name](detail); },
     unload() { for (const handler of windowEvents.beforeunload || []) handler(); },
@@ -96,21 +111,18 @@ test('real Core cannot enable tools before its readiness Promise resolves', asyn
   assert.equal(h.calls.length, 1); assert.equal(h.get('python-badge').textContent, 'PYTHON · READY');
 });
 
-test('discarded startup-stub Promise is never awaited; replacement Core starts without a ready event', async () => {
+test('SDK owns startup-stub replacement without a second frontend poller', async () => {
   const h = setup({stub: true}); await flush();
   assert.equal(h.calls.length, 0, 'the unresolved startup-stub whenReady must not be called');
-  assert.equal(h.get('lift-cube').disabled, true); assert.equal(h.timers.size, 1);
-  // install() also emits the normal ready event; this test instead drives the
-  // retry callback with Core installed to cover replacement without an event.
-  const retry = [...h.timers.values()][0];
-  h.replaceBridge(); retry(); await flush();
+  assert.equal(h.get('lift-cube').disabled, true); assert.equal(h.timers.size, 0);
+  h.replaceBridge(); await flush();
   assert.equal(h.calls[0].method, 'demo.status'); assert.equal(h.get('lift-cube').disabled, false);
   assert.equal(h.timers.size, 0); assert.equal(h.sends[0].name, 'demo:browser.ready');
 });
 
-test('closing the page while Core is still a stub cancels the readiness retry', async () => {
-  const h = setup({stub: true}); await flush(); assert.equal(h.timers.size, 1);
-  h.unload(); assert.equal(h.timers.size, 0); assert.equal(h.calls.length, 0);
+test('closing the page before SDK readiness prevents late startup calls', async () => {
+  const h = setup({stub: true}); await flush(); assert.equal(h.timers.size, 0);
+  h.unload(); await h.install(); assert.equal(h.timers.size, 0); assert.equal(h.calls.length, 0);
 });
 
 test('call and invoke reach distinct Core APIs and preserve a zero Python answer', async () => {
@@ -206,7 +218,8 @@ test('payload text is rendered safely and page shutdown removes Core subscriptio
 test('the new page is self-contained, uses no remote resources or modern-script syntax', () => {
   assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)=/i);
   assert.doesNotMatch(script, /\b(?:async|await|const|let)\b|=>|\?\.|\.\.\./);
-  assert.match(html, /min="0" max="300"/); assert.match(script, /window\.auroraview\.whenReady\(\)/);
+  assert.match(html, /min="0" max="300"/); assert.match(script, /client\.whenReady\(/);
+  assert.doesNotMatch(script, /window\.auroraview|readyRetry/);
 });
 
 test('offline animation is default off and runs a bounded workload without host calls or events', async () => {

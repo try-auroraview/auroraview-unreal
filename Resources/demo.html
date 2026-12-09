@@ -14,12 +14,13 @@ pre{white-space:pre-wrap;background:#1b2637;padding:18px;border-radius:12px;min-
 <button id="error" disabled>Test host error</button>
 <pre id="output">No host call has run yet</pre>
 <script>
-window.addEventListener('auroraviewready', function () {
+var client = window.AuroraViewSDK.createAuroraView();
+client.whenReady().then(function () {
   document.getElementById('status').textContent = 'Bridge ready; run a round trip to verify delivery';
   ['echo', 'host', 'error'].forEach(function (id) { document.getElementById(id).disabled = false; });
-});
+}, function (error) { document.getElementById('status').textContent = error.message; });
 function run(method, params) {
-  auroraview.call(method, params).then(function (result) {
+  client.call(method, params).then(function (result) {
     document.getElementById('output').textContent = JSON.stringify(result, null, 2);
   }, function (error) {
     document.getElementById('output').textContent = error.name + ': ' + error.message;

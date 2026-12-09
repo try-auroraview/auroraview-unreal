@@ -22,6 +22,35 @@ The source/build matrix matches dcc-mcp-unreal: **4.18, 4.26, 5.5, 5.7 and 5.8**
 
 The Runtime module owns WebBrowser/CEF views, the unchanged AuroraView Core `call` / `invoke` / result / event bridge, GameThread dispatch and optional authenticated loopback communication. The Editor module adds native docking, inspector and drag/drop integrations. Existing per-view C++ APIs remain available through the Editor facade.
 
+### Shared frontend SDK
+
+Every owned document receives the public `@auroraview/sdk` browser build before
+the application fragment. Use `window.AuroraViewSDK.createAuroraView()` in static
+HTML, or import `createAuroraView` from `@auroraview/sdk` in an existing frontend.
+Both use the same client and event emitter per document.
+Before these SDK changes are published, use the pinned source's locally packed
+npm archive for bundled frontends. The registry version number alone does not
+identify this unreleased source. Frontend fragments remain self-contained and
+must obey the host's existing content policy.
+
+```javascript
+var client = window.AuroraViewSDK.createAuroraView();
+var selection = client.signal('showcase.state');
+selection.connect(function (state) { console.log(state); });
+client.whenReady().then(function () { return client.call('showcase.subscribe', {}); });
+window.addEventListener('beforeunload', function () { selection.disconnect(); });
+```
+
+The bundled SDK is pinned with its source revision, version, hashes and MIT
+notice in `Resources/sdk/manifest.json`. Build it in the shared AuroraView repo
+with `vx just sdk-build-all`, then sync from that clean committed checkout with
+`vx just web-sdk-sync /path/to/auroraview /path/to/esbuild-0.27.2`. This updates
+the public SDK, pinned Core and reproducible UE4 derivatives together.
+UE contains only the native transport;
+RPC state, bounded readiness and owned signals stay in the shared SDK/Core.
+The browser artifact targets Chromium59; application/framework compatibility
+and actual CEF rendering still require their own host verification.
+
 External Python scripts can register tools, receive browser calls, call native Unreal tools and exchange events in both Editor and games. No embedded Python dependency is needed. Where the engine provides and enables PythonScriptPlugin, Editor additionally offers `unreal.python.execute`. UE 4.18 and packaged games use external Python and native/project tools.
 
 For a repeatable tool check, install `./python[dcc-mcp]` and add `--shared-tools --validate-tools --validation-timeout 30` to the demo command. The launcher borrows the existing public ToolSession, checks the native scene state before and after a reversible change, verifies socket calls and event callbacks, and saves `tool-validation.json` in the session directory. Run it separately with `--mode editor` and `--mode game`; each receipt identifies its actual host and source. Tool validation does not certify rendered UI or Shipping runtime behavior.
@@ -61,6 +90,6 @@ third-party dependencies. CI runs this gate on Windows and Linux with Python
 3.9, 3.11 and 3.13. These peer-based tests do not prove Unreal GameThread delivery,
 CEF rendering, or Editor/Runtime compilation; the native gates above remain required.
 
-The original AuroraView Core assets stay byte-for-byte pinned to `11b3a29ad95a46cb22aaa604614de16da16bfc22`, with MIT notice and SHA-256 manifest. UE4's Chromium 59 uses reproducibly generated legacy bundles; UE5 uses the original assets. The engine supplies its own CEF binaries. DLLs cannot be shared across engine minors, BuildIds or architectures. Dynamic module reload remains disabled.
+The AuroraView Core assets are byte-for-byte copies of the shared source revision recorded in `ThirdParty/AuroraViewCore/manifest.json`, with MIT notice and SHA-256 hashes. UE4's Chromium 59 uses reproducibly generated legacy bundles; UE5 uses the original assets. The engine supplies its own CEF binaries. DLLs cannot be shared across engine minors, BuildIds or architectures. Dynamic module reload remains disabled.
 
 [Upstream integration and splitting](docs/upstream-integration.md) records the existing AuroraView contract/adapter extraction and the remaining concrete factory and UE integration work. This repository keeps Unreal lifecycle, native widgets, thread affinity and packaging in the Unreal adapter.

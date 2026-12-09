@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from build_legacy_bridge import check as check_legacy_bridge
+from sync_web_sdk import check as check_web_sdk
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,6 +18,8 @@ def main():
     checks.append('upstream_license_retained')
     check_legacy_bridge()
     checks.append('chrome59_bridge_provenance_and_hashes')
+    check_web_sdk()
+    checks.append('shared_browser_sdk_provenance_and_hashes')
     descriptor = json.loads((ROOT / 'AuroraView.uplugin').read_text())
     assert descriptor['SupportedTargetPlatforms'] == ['Win64']
     assert [(item['Name'], item['Type']) for item in descriptor['Modules']] == [

@@ -57,14 +57,14 @@ bool ReadAsset(const FString& Root, const FString& Relative, FString& Out)
 }
 
 // Only trusted local fragments are accepted. The CSP precedes all caller markup.
-FString MakeDocument(const FString& Stub, const FString& Bootstrap, const FString& Fragment)
+FString MakeDocument(const FString& Stub, const FString& Bootstrap, const FString& Sdk, const FString& Fragment)
 {
     return TEXT("<!doctype html><html><head><meta charset=\"utf-8\">")
         TEXT("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; ")
         TEXT("script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; ")
         TEXT("connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\">")
         TEXT("<script>") + Stub + TEXT("\n") + Bootstrap
-        + TEXT("</script></head><body>") + Fragment + TEXT("</body></html>");
+        + TEXT("\n") + Sdk + TEXT("</script></head><body>") + Fragment + TEXT("</body></html>");
 }
 
 // UE4 hides FindTabSpawnerFor. Track the ownership of our private tab namespace
@@ -597,7 +597,7 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
         return false;
     }
 #endif
-    FString Stub, Bootstrap;
+    FString Stub, Bootstrap, Sdk;
 #if ENGINE_MAJOR_VERSION == 4
     // UE4's bundled CEF uses Chromium 59. These deterministic derivatives retain
     // the pinned Core protocol while lowering newer JavaScript syntax.
@@ -608,9 +608,10 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
     if (!ReadAsset(Impl->Root, CoreRoot + TEXT("bridge_stub.js"), Stub)
         || !ReadAsset(Impl->Root, CoreRoot + TEXT("event_bridge.js"), Session->Bridge)
         || !ReadAsset(Impl->Root, TEXT("Resources/ue_transport.js"), Session->Transport)
-        || !ReadAsset(Impl->Root, TEXT("Resources/ue_bootstrap.js"), Bootstrap))
+        || !ReadAsset(Impl->Root, TEXT("Resources/ue_bootstrap.js"), Bootstrap)
+        || !ReadAsset(Impl->Root, TEXT("Resources/sdk/auroraview.js"), Sdk))
     {
-        OutError = TEXT("Required pinned Core bridge/transport assets missing");
+        OutError = TEXT("Required pinned Core bridge, Web SDK or transport assets missing");
         return false;
     }
     IWebBrowserSingleton* Singleton = IWebBrowserModule::Get().GetSingleton();
@@ -629,7 +630,7 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
         + TEXT(".auroraview.invalid/index.html");
     Session->ReadyDeadline = FPlatformTime::Seconds() + 10.0;
     Session->DocumentStartup = std::make_shared<AuroraView::BrowserDocumentStartup>();
-    Session->PendingDocument = MakeDocument(Stub, Bootstrap, Fragment);
+    Session->PendingDocument = MakeDocument(Stub, Bootstrap, Sdk, Fragment);
     FCreateBrowserWindowSettings Settings;
     Settings.InitialURL = TEXT("about:blank");
     Settings.bShowErrorMessage = false;

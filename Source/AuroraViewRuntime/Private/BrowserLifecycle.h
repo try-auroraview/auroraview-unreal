@@ -14,7 +14,9 @@ public:
     bool Update(bool Ready, const WindowPtr& Parent, bool Foreground)
     {
         if (!Ready) return false;
-        const bool Visible = Foreground && Parent && Parent->IsVisible() && !Parent->IsWindowMinimized();
+        // UE 4.18 TSharedPtr has comparison but no boolean conversion.
+        const bool Visible = Foreground && Parent != WindowPtr{} &&
+            Parent->IsVisible() && !Parent->IsWindowMinimized();
         if (Known && Visible == WasVisible) return false;
         Known = true;
         WasVisible = Visible;
@@ -52,7 +54,7 @@ public:
     {
         for (auto It = Pending.begin(); It != Pending.end(); ++It)
         {
-            if (It->Browser && It->Browser->IsValid()) continue;
+            if (It->Browser != BrowserPtr{} && It->Browser->IsValid()) continue;
             Entry Closed = std::move(*It);
             if (&*It != &Pending.back()) *It = std::move(Pending.back());
             Pending.pop_back();

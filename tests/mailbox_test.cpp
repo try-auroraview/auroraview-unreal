@@ -26,9 +26,34 @@ struct TestBrowser
     bool IsValid() const { return Open; }
 };
 
+// UE 4.18 shared handles deliberately have no conversion to bool.
+template<class T>
+struct LegacyHandle
+{
+    T* Value = nullptr;
+    T* operator->() const { return Value; }
+    bool operator!=(const LegacyHandle& Other) const { return Value != Other.Value; }
+};
+
 int main()
 {
     int Cases = 0;
+    {
+        TestWindow Window;
+        AuroraView::BrowserVisibility Visibility;
+        assert(Visibility.Update(true, LegacyHandle<TestWindow>{&Window}, true));
+        assert(Visibility.IsVisible());
+        assert(Visibility.Update(true, LegacyHandle<TestWindow>{}, true));
+        assert(!Visibility.IsVisible());
+        TestBrowser Browser;
+        using Queue = AuroraView::BrowserCloseQueue<LegacyHandle<TestBrowser>, int>;
+        Queue Pending;
+        Queue::Entry Entry;
+        Pending.Hold({&Browser}, 42);
+        assert(!Pending.TakeClosed(Entry));
+        Browser.Open = false;
+        assert(Pending.TakeClosed(Entry) && Entry.Context == 42);
+    }
     {
         AuroraView::BrowserVisibility State;
         auto Parent = std::make_shared<TestWindow>();

@@ -1,8 +1,10 @@
 #include "SessionMailbox.h"
 #include "BrowserDocumentStartup.h"
+#include "BrowserLifecycle.h"
 #include <atomic>
 #include <cassert>
 #include <iostream>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -10,9 +12,136 @@ using AuroraView::SessionMailbox;
 using AuroraView::BrowserDocumentStartup;
 using Document = BrowserDocumentStartup::Document;
 
+struct TestWindow
+{
+    bool Visible = true;
+    bool Minimized = false;
+    bool IsVisible() const { return Visible; }
+    bool IsWindowMinimized() const { return Minimized; }
+};
+
+struct TestBrowser
+{
+    bool Open = true;
+    bool IsValid() const { return Open; }
+};
+
 int main()
 {
     int Cases = 0;
+    {
+        AuroraView::BrowserVisibility State;
+        auto Parent = std::make_shared<TestWindow>();
+        assert(!State.Update(false, Parent, false)); // Don't stall an opening background tab.
+        assert(State.Update(true, Parent, false) && !State.IsVisible());
+        assert(!State.Update(true, Parent, false));
+        assert(State.Update(true, Parent, true) && State.IsVisible());
+        assert(!State.Update(true, Parent, true));
+        Parent->Minimized = true;
+        assert(State.Update(true, Parent, true) && !State.IsVisible());
+        Parent->Minimized = false;
+        Parent->Visible = false;
+        assert(!State.Update(true, Parent, true));
+        Parent->Visible = true;
+        assert(State.Update(true, Parent, true) && State.IsVisible());
+        Parent.reset();
+        assert(State.Update(true, Parent, true) && !State.IsVisible());
+        Parent = std::make_shared<TestWindow>();
+        assert(State.Update(true, Parent, true) && State.IsVisible());
+        State = {};
+        assert(State.Update(true, Parent, true)); // A replacement always gets its own initial state.
+        ++Cases;
+    }
+    {
+        using CloseQueue = AuroraView::BrowserCloseQueue<std::shared_ptr<TestBrowser>, std::string>;
+        CloseQueue Queue;
+        CloseQueue::Entry Closed;
+        auto First = std::make_shared<TestBrowser>();
+        std::weak_ptr<TestBrowser> Retired = First;
+        Queue.Hold(First, "old");
+        First.reset();
+        assert(!Retired.expired() && !Queue.TakeClosed(Closed));
+        auto Second = std::make_shared<TestBrowser>();
+        Queue.Hold(Second, "other");
+        Second->Open = false; // Completion can be out of order.
+        assert(Queue.TakeClosed(Closed) && Closed.Context == "other");
+        assert(!Queue.TakeClosed(Closed));
+        Retired.lock()->Open = false;
+        assert(Queue.TakeClosed(Closed) && Closed.Context == "old");
+        // A reentrant context cleanup may enqueue a replacement or a failed creation.
+        Queue.Hold(std::make_shared<TestBrowser>(), "replacement");
+        Queue.Hold(nullptr, "failed");
+        assert(Queue.TakeClosed(Closed) && Closed.Context == "failed");
+        assert(Retired.expired() && !Queue.TakeClosed(Closed));
+        auto Shutdown = Queue.TakeForShutdown();
+        assert(Shutdown.size() == 1 && Shutdown.front().Context == "replacement");
+        assert(Queue.TakeForShutdown().empty());
+        ++Cases;
+    }
+    {
+        SessionMailbox M;
+        auto G = M.Open();
+        assert(M.DrainFrame().empty());
+        for (std::size_t i = 0; i < SessionMailbox::MaxMessages; ++i)
+            assert(M.Push(G, std::to_string(i)));
+        assert(M.PushControl(G, SessionMailbox::Kind::Ready));
+        auto First = M.DrainFrame();
+        assert(First.size() == SessionMailbox::FrameMessages + 1);
+        assert(First.front().Type == SessionMailbox::Kind::Ready);
+        for (std::size_t i = 1; i < First.size(); ++i)
+            assert(First[i].Payload == std::to_string(i - 1));
+        assert(M.PushControl(G, SessionMailbox::Kind::LoadError));
+        auto Second = M.DrainFrame();
+        assert(Second.front().Type == SessionMailbox::Kind::LoadError);
+        assert(Second[1].Payload == std::to_string(SessionMailbox::FrameMessages));
+        M.Close();
+        auto Next = M.Open();
+        assert(!M.IsCurrent(Second[1].Generation) && M.DrainFrame().empty());
+        assert(M.Push(Next, "new") && M.DrainFrame().front().Payload == "new");
+        ++Cases;
+    }
+    {
+        SessionMailbox M;
+        auto G = M.Open(true);
+        const std::string Large(SessionMailbox::PackagedMaxBytes, 'X');
+        for (std::size_t i = 0; i < SessionMailbox::MaxQueuedBytes / Large.size(); ++i)
+            assert(M.Push(G, Large));
+        auto Batch = M.DrainFrame();
+        assert(Batch.size() == 1 && Batch.front().Payload == Large);
+        assert(M.Push(G, Large) && !M.CanReceive(G, 1)); // Remaining bytes still count.
+        M.Close();
+        G = M.Open(true);
+        assert(M.Push(G, "small"));
+        assert(M.Push(G, std::string(SessionMailbox::FrameBytes, 'X')));
+        assert(M.Push(G, "tail"));
+        assert(M.DrainFrame().size() == 1);
+        Batch = M.DrainFrame();
+        assert(Batch.size() == 1 && Batch.front().Payload.size() == SessionMailbox::FrameBytes);
+        assert(M.DrainFrame().front().Payload == "tail" && M.DrainFrame().empty());
+        ++Cases;
+    }
+    {
+        SessionMailbox M;
+        const auto Old = M.Open();
+        std::atomic<bool> Start{false};
+        std::thread Callback([&]() {
+            while (!Start.load()) std::this_thread::yield();
+            for (int i = 0; i < 4096; ++i)
+            {
+                M.PushControl(Old, SessionMailbox::Kind::LoadError);
+                M.Push(Old, "retired");
+            }
+        });
+        Start = true;
+        M.Close();
+        const auto Fresh = M.Open();
+        assert(M.PushControl(Fresh, SessionMailbox::Kind::Ready) && M.Push(Fresh, "fresh"));
+        Callback.join();
+        const auto Work = M.DrainFrame();
+        assert(Work.size() == 2 && Work.front().Type == SessionMailbox::Kind::Ready);
+        assert(Work.back().Generation == Fresh && Work.back().Payload == "fresh");
+        ++Cases;
+    }
     {
         SessionMailbox M;
         assert(M.GetState() == SessionMailbox::State::Closed);
@@ -70,6 +199,25 @@ int main()
         assert(!M.Push(G, "overflow"));
         assert(M.Drain().size() == SessionMailbox::MaxMessages);
         assert(M.Push(G, "capacity recovered"));
+        ++Cases;
+    }
+    {
+        SessionMailbox M;
+        const auto G = M.Open(true);
+        const std::string Envelope(SessionMailbox::PackagedMaxBytes, 'x');
+        assert(!M.CanReceive(G, Envelope.size() + 1));
+        assert(!M.Push(G, Envelope + 'x'));
+        const auto Capacity = SessionMailbox::MaxQueuedBytes / Envelope.size();
+        for (std::size_t i = 0; i < Capacity; ++i) assert(M.Push(G, Envelope));
+        assert(!M.CanReceive(G, 1));
+        assert(!M.Push(G, "x"));
+        assert(M.Drain().size() == Capacity);
+        assert(M.Push(G, Envelope));
+        M.Close();
+        const auto Next = M.Open();
+        assert(!M.CanReceive(G, 1));
+        assert(!M.Push(Next, Envelope));
+        assert(M.Push(Next, "back to the standard limit"));
         ++Cases;
     }
     {
@@ -244,5 +392,5 @@ int main()
         assert(Admissions == 1);
         ++Cases;
     }
-    std::cout << "PASS: " << Cases << " native mailbox/startup lifecycle/concurrency cases\n";
+    std::cout << "PASS: " << Cases << " native browser/mailbox lifecycle and concurrency cases\n";
 }

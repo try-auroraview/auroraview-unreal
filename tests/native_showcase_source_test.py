@@ -13,6 +13,32 @@ class NativeSourceTests(unittest.TestCase):
         for marker in ('RegisterNomadTabSpawner','SNew(SDockTab)','DockTab->SetContent','TryInvokeTab','UnregisterNomadTabSpawner'):
             self.assertIn(marker,src)
         self.assertNotIn('SetParentDockTab',src)
+
+    def test_native_browser_render_settings_and_passive_measurement(self):
+        src = (ROOT / 'Source/AuroraViewRuntime/Private/AuroraViewRuntimeModule.cpp').read_text()
+        # The pre-created native window bypasses the SWebBrowser Slate argument.
+        self.assertLess(src.index('Settings.BrowserFrameRate = 60'), src.index('CreateBrowserWindow(Settings)'))
+        self.assertIn('Tab->IsForeground()', src)
+        self.assertIn('NativeBrowser->SetIsDisabled(!Visibility.IsVisible())', src)
+        for global_override in ('MinMessageLoopHertz', 'MaxForcedMessageLoopHertz', 'bForceMessageLoop',
+                                'RegisterActiveTimer(', 'CefDoMessageLoopWork('):
+            self.assertNotIn(global_override, src)
+        self.assertIn('OnNeedsRedraw().AddLambda', src)
+        for field in ('browser_redraw_requests', 'browser_redraw_elapsed_seconds', 'browser_render_suspended'):
+            self.assertIn(field, src)
+
+    def test_browser_teardown_detaches_before_deferred_context_cleanup(self):
+        src = (ROOT / 'Source/AuroraViewRuntime/Private/AuroraViewRuntimeModule.cpp').read_text()
+        dispose = src[src.index('    void Dispose('):src.index('    void Pump()')]
+        self.assertLess(dispose.index('Mailbox->Close()'), dispose.index('OnNeedsRedraw().Remove('))
+        self.assertLess(dispose.index('UnbindUObject('), dispose.index('RetireBrowser('))
+        self.assertNotIn('UnregisterContext(', dispose)
+        collect = src[src.index('    void CollectClosedBrowsers()'):src.index('    bool Tick(float')]
+        self.assertLess(collect.index('TakeClosed('), collect.index('ReleaseContext('))
+        stop = src[src.index('    void Stop()'):src.index('FAuroraViewReply FAuroraViewReply::Success')]
+        self.assertLess(stop.index('Mailbox->Stop()'), stop.index('Session->Dispose('))
+        self.assertLess(stop.index('ControlHost->Stop()'), stop.index('TakeForShutdown()'))
+
     def test_private_layout_and_stable_identity(self):
         src=(ROOT/'Source/AuroraViewEditor/Private/AuroraViewWorkspace.cpp').read_text()
         self.assertIn('NewTabManager',src);self.assertIn('FLayoutSaveRestore::SaveToConfig',src)

@@ -2,6 +2,16 @@
 
 Native AuroraView integration for Win64 **Unreal Editor and packaged games**: show web tools inside Unreal, call external Python, and control loaded Unreal objects through native tools.
 
+For trusted Editor integrations, the packaged dock API mounts verified
+JavaScript, CSS and image bytes into a dock-owned asset route. Use
+`UAuroraViewDockLibrary::OpenPackagedDock` with the required per-view methods and
+retain the handler until the dock closes. The document reads its mount URL
+from `window.auroraviewAssetBaseUrl`. The dock has its own method allowlist; its
+native host resolves any session and tool authorization independently.
+Consumers can query `GetPackagedDockMessageLimit` before advertising attachment
+support. Packaged docks accept up to 2 MiB of UTF-8 JSON per call, subject to the
+session's queued byte and message limits.
+
 ## Run the visible demo
 
 Clone this repository, use Python 3.9+ and an installed Unreal engine with its supported Visual Studio/Windows SDK, then run from the checkout:

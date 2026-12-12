@@ -1,8 +1,10 @@
 #include "AuroraViewRuntimeModule.h"
 #include "AuroraViewControlHost.h"
 #include "AuroraViewCompatibility.h"
+#include "AuroraViewDockAssets.h"
 #include "AuroraViewEndpoint.h"
 #include "BrowserDocumentStartup.h"
+#include "BrowserLifecycle.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
 #include "Framework/Application/SlateApplication.h"
@@ -13,6 +15,7 @@
 #include "Interfaces/IPluginManager.h"
 #include "IWebBrowserSingleton.h"
 #include "IWebBrowserWindow.h"
+#include "Misc/Base64.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/FileHelper.h"
@@ -28,6 +31,7 @@
 #include "Widgets/SWindow.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "Widgets/Text/STextBlock.h"
+#include <atomic>
 
 DEFINE_LOG_CATEGORY_STATIC(LogAuroraView, Log, All);
 
@@ -56,15 +60,39 @@ bool ReadAsset(const FString& Root, const FString& Relative, FString& Out)
     return !Root.IsEmpty() && FFileHelper::LoadFileToString(Out, *FPaths::Combine(Root, Relative));
 }
 
-// Only trusted local fragments are accepted. The CSP precedes all caller markup.
-FString MakeDocument(const FString& Stub, const FString& Bootstrap, const FString& Sdk, const FString& Fragment)
+FString InlineScript(const FString& Source)
 {
-    return TEXT("<!doctype html><html><head><meta charset=\"utf-8\">")
-        TEXT("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; ")
-        TEXT("script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; ")
-        TEXT("connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\">")
-        TEXT("<script>") + Stub + TEXT("\n") + Bootstrap
-        + TEXT("\n") + Sdk + TEXT("</script></head><body>") + Fragment + TEXT("</body></html>");
+    // UE's CEF LoadString path removes CR and LF from the document. Preserve
+    // JavaScript line comments and automatic semicolon insertion by restoring
+    // the exact UTF-8 source in a script element, without eval.
+    const FTCHARToUTF8 Utf8(*Source);
+    const FString Base64 = FBase64::Encode(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    return TEXT("<script>(function(){var bytes=Uint8Array.from(atob('") + Base64
+        + TEXT("'),function(c){return c.charCodeAt(0);});var script=document.createElement('script');")
+          TEXT("script.textContent=new TextDecoder().decode(bytes);document.head.appendChild(script);")
+          TEXT("script.remove();})();</script>");
+}
+
+// Only trusted local fragments are accepted. The CSP precedes all caller markup.
+FString MakeDocument(const FString& Stub, const FString& Bootstrap, const FString& Sdk,
+    const FString& Fragment, const FString& AssetBase)
+{
+    FString AssetSetup;
+    FString ResourcePolicy = TEXT("script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; ");
+    if (!AssetBase.IsEmpty())
+    {
+        ResourcePolicy = FString::Printf(
+            TEXT("script-src 'unsafe-inline' %s; style-src 'unsafe-inline' %s; img-src data: blob: %s; font-src %s; "),
+            *AssetBase, *AssetBase, *AssetBase, *AssetBase);
+        AssetSetup = TEXT("Object.defineProperty(window, 'auroraviewAssetBaseUrl', {value:")
+            + JsString(AssetBase) + TEXT("});\n");
+    }
+    return FString(TEXT("<!doctype html><html><head><meta charset=\"utf-8\">")
+        TEXT("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "))
+        + ResourcePolicy
+        + TEXT("connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\">")
+        + InlineScript(AssetSetup + Stub + TEXT("\n") + Bootstrap + TEXT("\n") + Sdk)
+        + TEXT("</head><body>") + Fragment + TEXT("</body></html>");
 }
 
 // UE4 hides FindTabSpawnerFor. Track the ownership of our private tab namespace
@@ -84,8 +112,20 @@ private:
     TSharedRef<SDockTab> Target;
 };
 
+using FBrowserCloseQueue = AuroraView::BrowserCloseQueue<TSharedPtr<IWebBrowserWindow>, FString>;
+
 struct FSession final : TSharedFromThis<FSession>
 {
+    explicit FSession(const TSharedRef<FBrowserCloseQueue>& InClosingBrowsers)
+        : ClosingBrowsers(InClosingBrowsers) {}
+
+    TSharedRef<FBrowserCloseQueue> ClosingBrowsers;
+    AuroraView::BrowserVisibility Visibility;
+#if ENGINE_MAJOR_VERSION >= 5
+    std::shared_ptr<std::atomic<uint64>> RedrawRequests;
+    FDelegateHandle RedrawHandle;
+    double RedrawStart = 0.0;
+#endif
     std::shared_ptr<AuroraView::SessionMailbox> Mailbox = std::make_shared<AuroraView::SessionMailbox>();
     uint64 Generation = 0;
     uint64 PresentationGeneration = 0;
@@ -102,6 +142,9 @@ struct FSession final : TSharedFromThis<FSession>
     TWeakPtr<SDockTab> DockTab;
     FName DockId;
     FString DockFragment;
+    AuroraView::FDockAssets DockAssets;
+    AuroraView::FDockAssetLease AssetLease;
+    FString BrowserContextId;
     FString LastOpenError;
     FText DockTitle;
     FAuroraViewDockContent ContentFactory;
@@ -185,10 +228,21 @@ struct FSession final : TSharedFromThis<FSession>
     bool bBootAttempted = false;
     double ReadyDeadline = 0.0;
 
+    bool HasLiveBrowser() const
+    {
+        if (!Browser.IsValid() || !NativeBrowser.IsValid()) return false;
+#if ENGINE_MAJOR_VERSION >= 5
+        return NativeBrowser->IsValid() && !NativeBrowser->IsClosing();
+#else
+        return true;
+#endif
+    }
+
     void LoadPendingDocument()
     {
         check(IsInGameThread());
-        if (bDisposing || !Browser.IsValid() || !DocumentStartup || !Mailbox->IsCurrent(Generation)) return;
+        if (PendingDocument.IsEmpty() || bDisposing || !HasLiveBrowser() || !DocumentStartup
+            || !Mailbox->IsCurrent(Generation)) return;
         const auto BrowserToLoad = Browser;
         // IsLoaded also covers initial completion before our delegate was bound.
         // Keep the opening deadline; a late first frame must never start a load.
@@ -202,7 +256,7 @@ struct FSession final : TSharedFromThis<FSession>
     void Emit(const FString& Event, const TSharedRef<FJsonObject>& Detail)
     {
         check(IsInGameThread());
-        if (!Browser.IsValid() || !Mailbox->IsCurrent(Generation)) return;
+        if (!bBootAttempted || !HasLiveBrowser() || !Mailbox->IsCurrent(Generation)) return;
         Browser->ExecuteJavascript(TEXT("if(window.auroraview){window.auroraview.trigger(")
             + JsString(Event) + TEXT(",") + JsonText(Detail) + TEXT(");}"));
     }
@@ -210,7 +264,7 @@ struct FSession final : TSharedFromThis<FSession>
     void EmitPayload(const FString& Event, const TSharedPtr<FJsonValue>& Detail)
     {
         check(IsInGameThread());
-        if (!Browser.IsValid() || !Mailbox->IsCurrent(Generation)) return;
+        if (!bBootAttempted || !HasLiveBrowser() || !Mailbox->IsCurrent(Generation)) return;
         auto Wrapper = MakeShared<FJsonObject>();
         Wrapper->SetField(TEXT("value"), Detail.IsValid() ? Detail : MakeShared<FJsonValueNull>());
         Browser->ExecuteJavascript(TEXT("if(window.auroraview){window.auroraview.trigger(")
@@ -240,7 +294,7 @@ struct FSession final : TSharedFromThis<FSession>
     void Boot()
     {
         check(IsInGameThread());
-        if (!Browser.IsValid() || bBootAttempted || Browser->GetUrl() != OwnedUrl || !Browser->IsLoaded()) return;
+        if (!HasLiveBrowser() || bBootAttempted || Browser->GetUrl() != OwnedUrl || !Browser->IsLoaded()) return;
         bBootAttempted = true;
         // Wait for the asynchronous UObject binding before Core announces ready.
         // The code and timer live in the page and disappear with that browser.
@@ -276,6 +330,7 @@ struct FSession final : TSharedFromThis<FSession>
         const FString ReplyEvent = Type == TEXT("invoke") ? TEXT("__invoke_result__") : TEXT("__auroraview_call_result");
         if (Type == TEXT("event"))
         {
+            if (DockAssets.IsValid()) return;
             FString Event;
             if (Message->TryGetStringField(TEXT("event"), Event) && !Event.StartsWith(TEXT("__auroraview_")))
             {
@@ -307,6 +362,13 @@ struct FSession final : TSharedFromThis<FSession>
         const FAuroraViewHandler* Handler = Handlers.Find(Method);
         if (!Handler)
         {
+            if (DockAssets.IsValid())
+            {
+                Reply(Id, FAuroraViewReply::Failure(TEXT("NotSupportedError"),
+                    TEXT("Method is outside the packaged dock's bindings"),
+                    TEXT("METHOD_NOT_FOUND")), ReplyEvent);
+                return;
+            }
             auto* Host = FModuleManager::GetModulePtr<FAuroraViewRuntimeModule>(TEXT("AuroraViewRuntime"));
             const auto* Params = Message->Values.Find(Type == TEXT("invoke") ? TEXT("args") : TEXT("params"));
             const uint64 StartedGeneration = Generation;
@@ -329,7 +391,30 @@ struct FSession final : TSharedFromThis<FSession>
         if (Mailbox->IsCurrent(StartedGeneration)) Reply(Id, Result, ReplyEvent);
     }
 
-    void Dispose(bool bDestroyWindow)
+    void RetireBrowser(const TSharedPtr<IWebBrowserWindow>& Native, FString Context, bool bStopping = false)
+    {
+        check(IsInGameThread());
+#if ENGINE_MAJOR_VERSION >= 5
+        if (Native.IsValid() && Native->IsValid() && !Native->IsClosing())
+        {
+            Native->SetIsDisabled(true);
+            Native->SetParentWindow(nullptr);
+            Native->StopLoad();
+            if (!bStopping) Native->CloseBrowser(true, false);
+        }
+        // Creation can fail after UE registered a private context.
+        if (Native.IsValid() || !Context.IsEmpty())
+            ClosingBrowsers->Hold(Native, MoveTemp(Context));
+#else
+        if (Native.IsValid())
+        {
+            Native->StopLoad();
+            Native->CloseBrowser(true);
+        }
+#endif
+    }
+
+    void Dispose(bool bDestroyWindow, bool bStopping = false)
     {
         check(IsInGameThread());
         if (bDisposing) return;
@@ -340,10 +425,22 @@ struct FSession final : TSharedFromThis<FSession>
         if (DocumentStartup) DocumentStartup->Close();
         DocumentStartup.reset();
         PendingDocument.Empty();
+        AssetLease.Close();
         ++TabEpoch; ++DockRequest;
+        // UE 5.5 ExecuteJavascript dereferences the main frame even during
+        // startup. An interrupted open has no live bridge to notify.
+        const bool bNotifyClose = bReady && HasLiveBrowser() && Browser->IsLoaded();
         bReady = false; bBootAttempted = false; SeenIds.Reset();
+        Visibility = {};
         const auto OldBrowser = MoveTemp(Browser);
         const auto OldNativeBrowser = MoveTemp(NativeBrowser);
+#if ENGINE_MAJOR_VERSION >= 5
+        if (OldNativeBrowser.IsValid() && RedrawHandle.IsValid())
+            OldNativeBrowser->OnNeedsRedraw().Remove(RedrawHandle);
+        RedrawHandle.Reset();
+        RedrawRequests.reset();
+#endif
+        FString OldContext = MoveTemp(BrowserContextId);
         const auto OldWindow = MoveTemp(Window);
         BrowserParentWindow.Reset();
         const auto OldTab = DockTab.Pin();
@@ -353,21 +450,14 @@ struct FSession final : TSharedFromThis<FSession>
         if (OldBrowser.IsValid())
         {
             // Best-effort Core notification after synchronous mailbox retirement.
-            OldBrowser->ExecuteJavascript(TEXT("if(window.auroraview){window.auroraview.trigger('backend_error',{message:'connection lost: Unreal view closed'});}"));
+            if (bNotifyClose)
+                OldBrowser->ExecuteJavascript(TEXT("if(window.auroraview){window.auroraview.trigger('backend_error',{message:'connection lost: Unreal view closed'});}"));
             if (Endpoint.IsValid()) OldBrowser->UnbindUObject(TEXT("auroraview"), Endpoint.Get(), true);
-            OldBrowser->StopLoad();
         }
         Endpoint.Reset();
+        RetireBrowser(OldNativeBrowser, MoveTemp(OldContext), bStopping);
         if (OldWindow.IsValid()) OldWindow->SetContent(SNullWidget::NullWidget);
         if (OldTab.IsValid()) OldTab->SetContent(SNullWidget::NullWidget);
-        if (OldNativeBrowser.IsValid())
-        {
-#if ENGINE_MAJOR_VERSION >= 5
-            OldNativeBrowser->CloseBrowser(true, false);
-#else
-            OldNativeBrowser->CloseBrowser(true);
-#endif
-        }
         if (bDestroyWindow && OldTab.IsValid() && FSlateApplication::IsInitialized())
         {
             // The spawner's tab is not adopted by Slate until TryInvokeTab
@@ -385,8 +475,17 @@ struct FSession final : TSharedFromThis<FSession>
     void Pump()
     {
         check(IsInGameThread());
+        if (bDisposing || !Browser.IsValid()) return;
+        if (!HasLiveBrowser())
+        {
+            // The host can receive a CEF-initiated close between core ticks.
+            Dispose(true);
+            return;
+        }
+        const uint64 Epoch = Generation;
         UpdateBrowserParent();
-        for (auto& Message : Mailbox->Drain())
+        if (Generation != Epoch || !Browser.IsValid()) return;
+        for (auto& Message : Mailbox->DrainFrame())
         {
             if (!Mailbox->IsCurrent(Message.Generation)) continue;
             switch (Message.Type)
@@ -398,7 +497,7 @@ struct FSession final : TSharedFromThis<FSession>
                 break;
             case AuroraView::SessionMailbox::Kind::Ready:
                 bReady = true;
-                Mailbox->SetVisible(DockTab.IsValid() || (Window.IsValid() && Window->IsVisible()));
+                UpdateBrowserParent();
                 UE_LOG(LogAuroraView, Display, TEXT("Bridge ready, generation %llu; presentation_generation=%llu"),
                     Generation, PresentationGeneration);
                 break;
@@ -407,7 +506,8 @@ struct FSession final : TSharedFromThis<FSession>
                 break;
             }
         }
-        if (Browser.IsValid() && !bReady && FPlatformTime::Seconds() > ReadyDeadline)
+        if (Generation != Epoch || !Browser.IsValid() || bReady) return;
+        if (FPlatformTime::Seconds() > ReadyDeadline)
         {
             const FString CurrentUrl = Browser->GetUrl();
             const TCHAR* UrlKind = CurrentUrl == TEXT("about:blank") ? TEXT("initial")
@@ -427,18 +527,39 @@ struct FSession final : TSharedFromThis<FSession>
 
     void UpdateBrowserParent()
     {
-        if (!Browser.IsValid() || !NativeBrowser.IsValid()) return;
+        check(IsInGameThread());
+        if (!HasLiveBrowser()) return;
         const auto Tab = DockTab.Pin();
         const auto Parent = Tab.IsValid() ? AuroraViewCompatibility::FindTabWindow(Tab) : Window;
-        if (!Parent.IsValid() || BrowserParentWindow.Pin() == Parent) return;
         // Slate adopts a spawned tab after its content factory returns. Follow
         // its actual host window on later ticks, including drag and redock.
-        BrowserParentWindow = Parent;
+        const bool bHasNativeParent = Parent.IsValid() && Parent->GetNativeWindow().IsValid();
+        if (bHasNativeParent && BrowserParentWindow.Pin() != Parent)
+        {
+            BrowserParentWindow = Parent;
 #if ENGINE_MAJOR_VERSION >= 5
-        Browser->SetParentWindow(Parent);
+            Browser->SetParentWindow(Parent);
 #else
-        NativeBrowser->SetParentWindow(Parent);
+            NativeBrowser->SetParentWindow(Parent);
 #endif
+        }
+#if ENGINE_MAJOR_VERSION >= 5
+        else if (!bHasNativeParent && BrowserParentWindow.IsValid())
+        {
+            // WebBrowserViewport reads the native DPI through this weak
+            // parent, including while a tab is between two windows.
+            BrowserParentWindow.Reset();
+            NativeBrowser->SetParentWindow(nullptr);
+        }
+#endif
+        // Foreground is per stack. An unfocused split pane can still be visible.
+        if (Visibility.Update(bReady, Parent, !Tab.IsValid() || Tab->IsForeground()))
+        {
+            Mailbox->SetVisible(Visibility.IsVisible());
+#if ENGINE_MAJOR_VERSION >= 5
+            NativeBrowser->SetIsDisabled(!Visibility.IsVisible());
+#endif
+        }
     }
 };
 }
@@ -446,6 +567,7 @@ struct FSession final : TSharedFromThis<FSession>
 struct FAuroraViewRuntimeModule::FImpl
 {
     TUniquePtr<FAuroraViewControlHost> ControlHost;
+    TSharedRef<FBrowserCloseQueue> ClosingBrowsers = MakeShared<FBrowserCloseQueue>();
     TMap<FName, TSharedPtr<FSession>> Sessions;
     TArray<TSharedPtr<FSession>> PendingDockCleanup;
     AuroraViewCompatibility::FTickerHandle TickHandle;
@@ -457,7 +579,7 @@ struct FAuroraViewRuntimeModule::FImpl
 
     TSharedRef<FSession> MakeSession()
     {
-        const auto Session = MakeShared<FSession>();
+        const auto Session = MakeShared<FSession>(ClosingBrowsers);
         Session->QueueDockCleanup = [this](const TSharedRef<FSession>& Owner)
         { PendingDockCleanup.AddUnique(Owner); };
         return Session;
@@ -467,6 +589,28 @@ struct FAuroraViewRuntimeModule::FImpl
     {
         const auto* Found = Sessions.Find(Id);
         return !bStopping && Found && *Found == Session;
+    }
+
+    static void ReleaseContext(const FString& Context)
+    {
+        if (Context.IsEmpty()) return;
+        if (auto* WebBrowser = FModuleManager::GetModulePtr<IWebBrowserModule>(TEXT("WebBrowser")))
+            if (auto* Singleton = WebBrowser->GetSingleton())
+                Singleton->UnregisterContext(Context);
+    }
+
+    void CollectClosedBrowsers()
+    {
+        check(IsInGameThread());
+        FBrowserCloseQueue::Entry Closed;
+        while (ClosingBrowsers->TakeClosed(Closed))
+        {
+            if (Closed.Context.IsEmpty()) continue;
+            // UE 5.5 unregister synchronously pumps Slate and CEF. Do this
+            // outside Dispose and at most once per tick, after native close.
+            ReleaseContext(Closed.Context);
+            break;
+        }
     }
 
     bool Tick(float)
@@ -483,10 +627,12 @@ struct FAuroraViewRuntimeModule::FImpl
             Session->FlushDockTeardown();
         }
         // A handler may remove/open a view without invalidating map iteration.
-        TArray<TSharedPtr<FSession>> Snapshot;
-        Sessions.GenerateValueArray(Snapshot);
+        TArray<TSharedPtr<FSession>, TInlineAllocator<8>> Snapshot;
+        for (const auto& Pair : Sessions)
+            if (Pair.Value->Browser.IsValid()) Snapshot.Add(Pair.Value);
         for (const auto& Session : Snapshot) Session->Pump();
-        return true;
+        CollectClosedBrowsers();
+        return !bStopping;
     }
     void Stop()
     {
@@ -503,13 +649,33 @@ struct FAuroraViewRuntimeModule::FImpl
         {
             Session->QueueDockCleanup = {};
             Session->bDockCleanupScheduled = false;
-            Session->RetireDockSpawner();
             Session->Mailbox->Stop();
-            Session->Dispose(true);
+        }
+        // Any one spawner or window can reenter the host while retiring.
+        // Reject callbacks for every generation before tearing down the first.
+        for (const auto& Session : Snapshot)
+        {
+            Session->RetireDockSpawner();
+            Session->Dispose(true, true);
             Session->FlushDockTeardown();
             Session->Handlers.Reset();
         }
         if (ControlHost) ControlHost->Stop();
+#if ENGINE_MAJOR_VERSION >= 5
+        // There is no future ticker at engine pre-exit. Only enter UE's
+        // bounded close pump after all sessions and handlers have retired.
+        for (auto& Entry : ClosingBrowsers->TakeForShutdown())
+        {
+            if (Entry.Browser.IsValid() && Entry.Browser->IsValid())
+            {
+                Entry.Browser->CloseBrowser(true, FSlateApplication::IsInitialized());
+                // If UE timed out, the WebBrowser singleton owns the remaining
+                // context cleanup at shutdown. Do not flush a live context.
+                if (Entry.Browser->IsValid()) continue;
+            }
+            ReleaseContext(Entry.Context);
+        }
+#endif
     }
 };
 
@@ -614,44 +780,82 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
         OutError = TEXT("Required pinned Core bridge, Web SDK or transport assets missing");
         return false;
     }
+    const uint64 PresentationEpoch = Session->TabEpoch;
+    const auto OwnsPresentation = [this, Id, Session, DockTab, PresentationEpoch]()
+    {
+        return Impl && Impl->IsCurrent(Id, Session) && !Session->bDisposing
+            && Session->TabEpoch == PresentationEpoch && Session->DockTab.Pin() == DockTab;
+    };
     IWebBrowserSingleton* Singleton = IWebBrowserModule::Get().GetSingleton();
     if (!Singleton)
     {
         OutError = TEXT("Engine WebBrowser backend unavailable");
         return false;
     }
-    Session->Generation = Session->Mailbox->Open();
-    if (!Session->Generation) { OutError = TEXT("View session cannot reopen"); return false; }
+    if (!OwnsPresentation()) { OutError = TEXT("View retired during browser initialization"); return false; }
+    const auto Mailbox = Session->Mailbox;
+    const uint64 Epoch = Mailbox->Open(Session->DockAssets.IsValid());
+    if (!Epoch) { OutError = TEXT("View session cannot reopen"); return false; }
+    Session->Generation = Epoch;
     Session->PresentationGeneration = ++Impl->NextPresentationGeneration;
     Session->Token = FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    // Unique document origin is separate from the endpoint token. This reduces
-    // ambient same-origin sharing; storage/context isolation still needs CEF QA.
-    Session->OwnedUrl = TEXT("https://") + FGuid::NewGuid().ToString(EGuidFormats::Digits)
-        + TEXT(".auroraview.invalid/index.html");
+    // Standalone fragments receive a unique origin. Packaged docks instead
+    // isolate the document in its own CEF context and load modules same-origin.
+    const FString OwnedOrigin = TEXT("https://") + FGuid::NewGuid().ToString(EGuidFormats::Digits)
+        + TEXT(".auroraview.invalid");
+    Session->OwnedUrl = OwnedOrigin + TEXT("/index.html");
+    if (DockTab.IsValid() && Session->DockAssets.IsValid()
+        && !Session->AssetLease.Open(*Singleton, Session->DockAssets))
+    {
+        Session->Mailbox->Close();
+        OutError = TEXT("Engine declined the frontend asset mount");
+        return false;
+    }
+    const FString AssetBase = Session->AssetLease.BaseUrl();
+    if (!AssetBase.IsEmpty()) Session->OwnedUrl = AssetBase + TEXT("index.html");
     Session->ReadyDeadline = FPlatformTime::Seconds() + 10.0;
     Session->DocumentStartup = std::make_shared<AuroraView::BrowserDocumentStartup>();
-    Session->PendingDocument = MakeDocument(Stub, Bootstrap, Sdk, Fragment);
+    Session->PendingDocument = MakeDocument(Stub, Bootstrap, Sdk, Fragment, AssetBase);
+    FString ContextId;
     FCreateBrowserWindowSettings Settings;
     Settings.InitialURL = TEXT("about:blank");
     Settings.bShowErrorMessage = false;
     Settings.bThumbMouseButtonNavigation = false;
-    Session->NativeBrowser = Singleton->CreateBrowserWindow(Settings);
-    if (!Session->NativeBrowser.IsValid())
+#if ENGINE_MAJOR_VERSION >= 5
+    // The supplied native window bypasses SWebBrowser's Slate frame-rate
+    // argument. Set the OSR paint cap at creation, leaving UE's pump alone.
+    Settings.BrowserFrameRate = 60;
+    if (!AssetBase.IsEmpty())
+    {
+        // Explicit contexts receive the engine's registered scheme handlers
+        // when created, including in Editors that initialized CEF earlier.
+        ContextId = TEXT("AuroraViewDock-") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+        Settings.Context = FBrowserContextSettings(ContextId);
+    }
+#endif
+    // CreateBrowserSync can dispatch callbacks. Never write the result or
+    // its context into a replacement presentation that opened in the meantime.
+    const auto NativeBrowser = Singleton->CreateBrowserWindow(Settings);
+    if (!OwnsPresentation() || !Mailbox->IsCurrent(Epoch))
+    {
+        Session->RetireBrowser(NativeBrowser, MoveTemp(ContextId));
+        OutError = TEXT("View retired during native browser creation");
+        return false;
+    }
+    if (!NativeBrowser.IsValid())
     {
         Session->Mailbox->Close();
+        Session->AssetLease.Close();
+        Session->RetireBrowser(NativeBrowser, MoveTemp(ContextId));
         Session->DocumentStartup->Close();
         Session->DocumentStartup.reset();
         Session->PendingDocument.Empty();
         OutError = TEXT("Engine declined native browser creation");
         return false;
     }
-    Session->Endpoint.Reset(NewObject<UAuroraViewEndpoint>(GetTransientPackage()));
-    Session->Endpoint->Initialize(Session->Mailbox, Session->Generation, Session->Token);
-    const auto Mailbox = Session->Mailbox;
-    const uint64 Epoch = Session->Generation;
     const FString Url = Session->OwnedUrl;
     const auto DocumentStartup = Session->DocumentStartup;
-    Session->Browser = SNew(SWebBrowser, Session->NativeBrowser)
+    const TSharedPtr<SWebBrowser> Browser = SNew(SWebBrowser, NativeBrowser)
         .ShowControls(false)
         .ShowAddressBar(false)
         .OnBeforeNavigation_Lambda([Url, DocumentStartup, Mailbox, Epoch](const FString& NewUrl, const FWebNavigationRequest& Request)
@@ -666,17 +870,34 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
         .OnBeforePopup_Lambda([](FString, FString) { return true; })
         .OnLoadCompleted_Lambda([Mailbox, Epoch]() { Mailbox->PushControl(Epoch, AuroraView::SessionMailbox::Kind::Loaded); })
         .OnLoadError_Lambda([Mailbox, Epoch]() { Mailbox->PushControl(Epoch, AuroraView::SessionMailbox::Kind::LoadError); });
-    const auto Browser = Session->Browser;
-    const auto NativeBrowser = Session->NativeBrowser;
+    TStrongObjectPtr<UAuroraViewEndpoint> Endpoint(NewObject<UAuroraViewEndpoint>(GetTransientPackage()));
+    if (!OwnsPresentation() || !Mailbox->IsCurrent(Epoch))
+    {
+        Session->RetireBrowser(NativeBrowser, MoveTemp(ContextId));
+        OutError = TEXT("View retired during browser widget creation");
+        return false;
+    }
+    Endpoint->Initialize(Mailbox, Epoch, Session->Token);
+    Session->Endpoint = MoveTemp(Endpoint);
+    Session->NativeBrowser = NativeBrowser;
+    Session->BrowserContextId = MoveTemp(ContextId);
+    Session->Browser = Browser;
+#if ENGINE_MAJOR_VERSION >= 5
+    // Passive per-presentation measurement. A callback owns only its counter,
+    // so a late notification cannot touch Slate or count toward a reopened view.
+    Session->RedrawRequests = std::make_shared<std::atomic<uint64>>(0);
+    Session->RedrawStart = FPlatformTime::Seconds();
+    Session->RedrawHandle = NativeBrowser->OnNeedsRedraw().AddLambda([Count = Session->RedrawRequests]()
+    {
+        Count->fetch_add(1, std::memory_order_relaxed);
+    });
+#endif
     const auto Factory = Session->ContentFactory;
     const FText PresentationTitle = Title;
-    const uint64 PresentationEpoch = Session->TabEpoch;
-    const auto IsCurrent = [this, Id, Session, Epoch, Browser, NativeBrowser, DockTab, PresentationEpoch]()
+    const auto IsCurrent = [OwnsPresentation, Session, Epoch, Browser, NativeBrowser]()
     {
-        return Impl && Impl->IsCurrent(Id, Session) && !Session->bDisposing
-            && Session->Generation == Epoch && Session->Mailbox->IsCurrent(Epoch)
-            && Session->Browser == Browser && Session->NativeBrowser == NativeBrowser
-            && Session->TabEpoch == PresentationEpoch && Session->DockTab.Pin() == DockTab;
+        return OwnsPresentation() && Session->Generation == Epoch && Session->Mailbox->IsCurrent(Epoch)
+            && Session->Browser == Browser && Session->NativeBrowser == NativeBrowser;
     };
     Browser->BindUObject(TEXT("auroraview"), Session->Endpoint.Get(), true);
     if (!IsCurrent()) { OutError = TEXT("Native binding interrupted"); return false; }
@@ -697,7 +918,6 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
         const auto Window = SNew(SWindow).Title(PresentationTitle).ClientSize(FVector2D(920, 640))
             [ Browser.ToSharedRef() ];
         Session->Window = Window;
-        Session->UpdateBrowserParent();
         Window->SetOnWindowClosed(FOnWindowClosed::CreateLambda([Weak, Epoch](const TSharedRef<SWindow>& ClosedWindow)
         {
             const auto Current = Weak.Pin();
@@ -709,6 +929,7 @@ bool FAuroraViewRuntimeModule::OpenPresentation(FName Id, const FString& Fragmen
         else FSlateApplication::Get().AddWindow(Window);
         if (!IsCurrent() || Session->Window != Window)
         { OutError = TEXT("Window open interrupted by a retired or replaced presentation"); return false; }
+        Session->UpdateBrowserParent();
     }
     if (!IsCurrent()) { OutError = TEXT("View open interrupted"); return false; }
     // Pump loads the owned document exactly once after the initial frame completes.
@@ -781,8 +1002,33 @@ bool FAuroraViewRuntimeModule::RegisterDocked(FName Id, const FString& Fragment,
 #endif
     }
     SessionOwner->DockFragment = Fragment;
+    SessionOwner->DockAssets.Reset();
     SessionOwner->DockTitle = Title;
     SessionOwner->ContentFactory = MoveTemp(ContentFactory);
+    return true;
+}
+
+int32 FAuroraViewRuntimeModule::GetPackagedDockMessageLimit()
+{
+    return static_cast<int32>(AuroraView::SessionMailbox::PackagedMaxBytes);
+}
+
+bool FAuroraViewRuntimeModule::SetDockedAssets(
+    FName Id, TMap<FString, TArray<uint8>> Assets, FString& OutError)
+{
+    check(IsInGameThread());
+    OutError.Empty();
+    const auto* Entry = Impl && !Impl->bStopping ? Impl->Sessions.Find(Id) : nullptr;
+    if (!Entry || !Entry->IsValid() || !(*Entry)->bDockRegistered || (*Entry)->bDisposing
+        || (*Entry)->NativeBrowser.IsValid() || (*Entry)->DockTab.IsValid())
+    {
+        OutError = TEXT("Frontend assets require a registered, closed dock");
+        return false;
+    }
+    if (!AuroraView::ValidateDockAssets(Assets, OutError)) return false;
+    auto& DockAssets = (*Entry)->DockAssets;
+    if (Assets.IsEmpty()) DockAssets.Reset();
+    else DockAssets = MakeShared<TMap<FString, TArray<uint8>>, ESPMode::ThreadSafe>(MoveTemp(Assets));
     return true;
 }
 
@@ -923,13 +1169,13 @@ bool FAuroraViewRuntimeModule::IsReady(FName Id) const
 {
     check(IsInGameThread());
     const auto* Session = Impl ? Impl->Sessions.Find(Id) : nullptr;
-    return Session && (*Session)->bReady && (*Session)->Browser.IsValid();
+    return Session && (*Session)->bReady && (*Session)->HasLiveBrowser();
 }
 uint64 FAuroraViewRuntimeModule::GetGeneration(FName Id) const
 {
     check(IsInGameThread());
     const auto* Session = Impl ? Impl->Sessions.Find(Id) : nullptr;
-    return Session && (*Session)->Browser.IsValid() && (*Session)->Mailbox->IsCurrent((*Session)->Generation) ? (*Session)->PresentationGeneration : 0;
+    return Session && (*Session)->HasLiveBrowser() && (*Session)->Mailbox->IsCurrent((*Session)->Generation) ? (*Session)->PresentationGeneration : 0;
 }
 TSharedRef<FJsonObject> FAuroraViewRuntimeModule::DescribeView(FName Id) const
 {
@@ -968,6 +1214,16 @@ TSharedRef<FJsonObject> FAuroraViewRuntimeModule::DescribeView(FName Id) const
     State->SetBoolField(TEXT("window_visible"), Window.IsValid() && Window->IsVisible());
     State->SetBoolField(TEXT("window_minimized"), Window.IsValid() && Window->IsWindowMinimized());
     State->SetBoolField(TEXT("window_maximized"), Window.IsValid() && Window->IsWindowMaximized());
+#if ENGINE_MAJOR_VERSION >= 5
+    // Compare deltas within one generation. Redraw requests include popups
+    // and can be coalesced by Slate, so they do not measure presented FPS.
+    if (Session.IsValid() && Session->RedrawRequests)
+    {
+        State->SetNumberField(TEXT("browser_redraw_requests"), Session->RedrawRequests->load(std::memory_order_relaxed));
+        State->SetNumberField(TEXT("browser_redraw_elapsed_seconds"), FPlatformTime::Seconds() - Session->RedrawStart);
+        State->SetBoolField(TEXT("browser_render_suspended"), Session->bReady && !Session->Visibility.IsVisible());
+    }
+#endif
     auto Geometry = MakeShared<FJsonObject>();
     Geometry->SetStringField(TEXT("coordinate_space"), TEXT("slate_absolute"));
     if (Session.IsValid() && Session->Browser.IsValid())
@@ -994,7 +1250,7 @@ bool FAuroraViewRuntimeModule::Show(FName Id)
     check(IsInGameThread());
     const auto* Entry = Impl ? Impl->Sessions.Find(Id) : nullptr;
     const auto Session = Entry ? *Entry : TSharedPtr<FSession>();
-    if (!Session.IsValid() || !Session->Browser.IsValid()) return false;
+    if (!Session.IsValid() || !Session->HasLiveBrowser()) return false;
     const uint64 Epoch = Session->Generation;
     const auto Current = [this, Id, Session, Epoch]()
     { return Impl && Impl->IsCurrent(Id, Session) && Session->Mailbox->IsCurrent(Epoch); };
@@ -1013,8 +1269,8 @@ bool FAuroraViewRuntimeModule::Show(FName Id)
         Window->BringToFront();
         if (!Current() || Session->Window != Window) return false;
     }
-    Session->Mailbox->SetVisible(true);
-    return true;
+    Session->UpdateBrowserParent();
+    return Current();
 }
 bool FAuroraViewRuntimeModule::Hide(FName Id)
 {
@@ -1026,7 +1282,7 @@ bool FAuroraViewRuntimeModule::Hide(FName Id)
     const uint64 Epoch = Session->Generation;
     Window->HideWindow();
     if (!Impl || !Impl->IsCurrent(Id, Session) || !Session->Mailbox->IsCurrent(Epoch) || Session->Window != Window) return false;
-    Session->Mailbox->SetVisible(false);
+    Session->UpdateBrowserParent();
     return true;
 }
 bool FAuroraViewRuntimeModule::Close(FName Id)

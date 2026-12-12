@@ -66,7 +66,11 @@ FString InlineScript(const FString& Source)
     // JavaScript line comments and automatic semicolon insertion by restoring
     // the exact UTF-8 source in a script element, without eval.
     const FTCHARToUTF8 Utf8(*Source);
-    const FString Base64 = FBase64::Encode(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    // The UE 4.18 pointer overload requires mutable data. Both engines
+    // accept a byte array, while their FString overload converts to ANSI.
+    TArray<uint8> Bytes;
+    Bytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    const FString Base64 = FBase64::Encode(Bytes);
     return TEXT("<script>(function(){var bytes=Uint8Array.from(atob('") + Base64
         + TEXT("'),function(c){return c.charCodeAt(0);});var script=document.createElement('script');")
           TEXT("script.textContent=new TextDecoder().decode(bytes);document.head.appendChild(script);")
@@ -1027,7 +1031,7 @@ bool FAuroraViewRuntimeModule::SetDockedAssets(
     }
     if (!AuroraView::ValidateDockAssets(Assets, OutError)) return false;
     auto& DockAssets = (*Entry)->DockAssets;
-    if (Assets.IsEmpty()) DockAssets.Reset();
+    if (Assets.Num() == 0) DockAssets.Reset();
     else DockAssets = MakeShared<TMap<FString, TArray<uint8>>, ESPMode::ThreadSafe>(MoveTemp(Assets));
     return true;
 }

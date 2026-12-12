@@ -3,6 +3,16 @@ import json
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 class NativeSourceTests(unittest.TestCase):
+    def test_shared_script_encoding_and_map_checks_build_on_418(self):
+        src = (ROOT / 'Source/AuroraViewRuntime/Private/AuroraViewRuntimeModule.cpp').read_text(encoding='utf8')
+        script = src[src.index('FString InlineScript('):src.index('FString MakeDocument(')]
+        self.assertIn('FTCHARToUTF8 Utf8(*Source)', script)
+        self.assertIn('Bytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length())', script)
+        self.assertIn('FBase64::Encode(Bytes)', script)
+        self.assertNotIn('FBase64::Encode(Source)', script)
+        self.assertNotIn('Assets.IsEmpty()', src)
+        self.assertIn('Assets.Num() == 0', src)
+
     def test_published_core_assets_unchanged(self):
         import hashlib
         manifest=json.loads((ROOT/'ThirdParty/AuroraViewCore/manifest.json').read_text())

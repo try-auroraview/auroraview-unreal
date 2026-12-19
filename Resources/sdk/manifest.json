@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "package": "@auroraview/sdk",
-  "version": "0.5.15",
-  "repository": "https://github.com/try-auroraview/auroraview",
-  "commit": "cd280acb13831632ef4526e58b9601fb058e2f99",
+  "version": "0.5.16",
+  "repository": "https://github.com/try-auroraview/auroraview-web-sdk",
+  "commit": "499d59822ca95fe288dea4953dab83c9b3dab5a4",
   "target": "chrome59",
-  "build": "vx just sdk-build-all",
+  "build": "vx bun run build:all",
   "files": {
     "auroraview.js": {
       "sha256": "0da93c663e26c0393ed2de21dfc44c1b57b8c0bade1de325e455fcfd3dacb367"

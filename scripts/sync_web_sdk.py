@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vendor the public AuroraView browser SDK from a built, clean SDK checkout."""
+"""Vendor the public AuroraView browser SDK from its independent checkout."""
 from __future__ import annotations
 
 import argparse
@@ -14,13 +14,9 @@ from build_legacy_bridge import checked_tool, generate as generate_legacy
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'Resources/sdk'
 FILES = ('auroraview.js', 'LICENSE')
-REPOSITORY = 'https://github.com/try-auroraview/auroraview'
+REPOSITORY = 'https://github.com/try-auroraview/auroraview-web-sdk'
 CORE_FILES = ('event_bridge.js', 'bridge_stub.js')
-SDK_INPUTS = ('packages/auroraview-sdk/src', 'packages/auroraview-sdk/package.json',
-              'packages/auroraview-sdk/tsup*.ts', 'packages/auroraview-sdk/tsconfig.json',
-              'packages/auroraview-sdk/bun.lock', 'packages/auroraview-sdk/bun.lockb',
-              'crates/auroraview-core/src/assets/js', 'crates/auroraview-extensions/src/assets/js',
-              'justfile', 'vx.toml', 'package.json', 'bun.lock', 'pnpm-lock.yaml', 'LICENSE')
+SDK_INPUTS = ('src', 'package.json', 'tsup*.ts', 'tsconfig.json', 'bun.lock', 'LICENSE')
 
 
 def git(source: Path, *arguments: str) -> str:
@@ -71,15 +67,17 @@ def check(root: Path = ROOT) -> dict:
 def sync(source: Path, esbuild: str | None) -> None:
     tool = checked_tool(esbuild)
     source = source.resolve()
-    package = source / 'packages/auroraview-sdk'
+    package = source
     metadata = json.loads((package / 'package.json').read_text(encoding='utf-8'))
-    if metadata.get('name') != '@auroraview/sdk' or metadata['exports'].get('./browser') != './dist/auroraview.js':
+    if (metadata.get('name') != '@auroraview/sdk'
+            or metadata.get('repository', {}).get('url') != f'git+{REPOSITORY}.git'
+            or metadata['exports'].get('./browser') != './dist/auroraview.js'):
         raise ValueError('Source must export the public AuroraView browser SDK')
     if changed_inputs(source):
         raise ValueError('Commit SDK source changes before pinning the browser build')
     commit = git(source, 'rev-parse', 'HEAD')
     # The shared repo owns compilation. Never copy a stale local dist artifact.
-    subprocess.run(['vx', 'just', 'sdk-build-all'], cwd=source, check=True)
+    subprocess.run(['vx', 'bun', 'run', 'build:all'], cwd=source, check=True)
     if git(source, 'rev-parse', 'HEAD') != commit or changed_inputs(source):
         raise ValueError('SDK source changed while compiling the public browser artifact')
     # License text has a canonical final newline; retain every notice verbatim.
@@ -87,7 +85,7 @@ def sync(source: Path, esbuild: str | None) -> None:
     artifacts = {'auroraview.js': (package / 'dist/auroraview.js').read_bytes(), 'LICENSE': license_data}
     manifest = {'schema_version': 1, 'package': metadata['name'], 'version': metadata['version'],
                 'repository': REPOSITORY, 'commit': commit,
-                'target': 'chrome59', 'build': 'vx just sdk-build-all', 'files': {}}
+                'target': 'chrome59', 'build': 'vx bun run build:all', 'files': {}}
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name, data in artifacts.items():
         (OUTPUT / name).write_bytes(data)
@@ -96,8 +94,8 @@ def sync(source: Path, esbuild: str | None) -> None:
     core_root = ROOT / 'ThirdParty/AuroraViewCore'
     core_manifest = {'repository': REPOSITORY, 'commit': commit, 'license': 'MIT', 'files': {}}
     for name in CORE_FILES:
-        relative = f'crates/auroraview-core/src/assets/js/core/{name}'
-        data = committed_file(source, commit, relative)
+        relative = f'assets/core/{name}'
+        data = (source / relative).read_bytes()
         (core_root / name).write_bytes(data)
         core_manifest['files'][name] = {'source': relative, 'sha256': digest(data)}
     (core_root / 'LICENSE').write_bytes(artifacts['LICENSE'])

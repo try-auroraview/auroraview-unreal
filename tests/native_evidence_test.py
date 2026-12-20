@@ -354,5 +354,107 @@ ConvertTo-Json -InputObject $outcomes -Depth 4 -Compress
         self.assertEqual([item['exitCode'] for item in outcomes], [0, 7])
         self.assertTrue(all(not item['timedOut'] and item['pid'] > 0 for item in outcomes))
 
+    @unittest.skipUnless(os.name == 'nt', 'The Editor process gate requires Windows')
+    def test_editor_process_start_failure_preserves_error_and_writes_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            outcome = self.run_powershell(Path(tmp), '''
+$evidenceDirectory = $PSScriptRoot
+$outputPath = $PSScriptRoot
+$TimeoutSeconds = 30
+$phase = 'synthetic-start-failure'
+$missing = Join-Path $evidenceDirectory 'missing-editor.exe'
+$accepted = $true
+$errorMessage = ''
+try {
+    Invoke-FixtureEditor -Executable $missing -Arguments '' -Phase $phase
+} catch {
+    $accepted = $false
+    $errorMessage = $_.Exception.Message
+}
+$receiptPath = Join-Path $evidenceDirectory ($phase + '-process.json')
+$receiptExists = Test-Path -LiteralPath $receiptPath -PathType Leaf
+$receipt = if ($receiptExists) { Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json } else { $null }
+[pscustomobject]@{
+    accepted = $accepted
+    error = $errorMessage
+    receiptExists = $receiptExists
+    pid = if ($receipt) { $receipt.pid } else { 'missing' }
+    exitCode = if ($receipt) { $receipt.exitCode } else { 'missing' }
+    timedOut = if ($receipt) { $receipt.timedOut } else { $null }
+    completedUtc = if ($receipt) { $receipt.completedUtc } else { $null }
+} | ConvertTo-Json -Depth 4 -Compress
+''', [])
+        self.assertFalse(outcome['accepted'])
+        self.assertTrue(outcome['error'])
+        self.assertNotIn('No process is associated with this object', outcome['error'])
+        self.assertTrue(outcome['receiptExists'])
+        self.assertIsNone(outcome['pid'])
+        self.assertIsNone(outcome['exitCode'])
+        self.assertFalse(outcome['timedOut'])
+        self.assertTrue(outcome['completedUtc'])
+
+    @unittest.skipUnless(os.name == 'nt', 'The Editor process gate requires Windows')
+    def test_editor_process_timeout_kills_tree_and_releases_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            child_script = root / 'hold-lock.ps1'
+            parent_script = root / 'spawn-child.ps1'
+            lock_file = root / 'held.lock'
+            ready_file = root / 'child.pid'
+            child_script.write_text('''param([string]$LockFile, [string]$ReadyFile)
+$stream = [IO.File]::Open($LockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+try {
+    Set-Content -LiteralPath $ReadyFile -Value $PID -NoNewline -Encoding ASCII
+    Start-Sleep -Seconds 60
+} finally {
+    $stream.Dispose()
+}
+''', encoding='utf-8')
+            parent_script.write_text('''param([string]$ShellPath, [string]$ChildScript, [string]$LockFile, [string]$ReadyFile)
+$childArgs = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $ChildScript + '" "' + $LockFile + '" "' + $ReadyFile + '"'
+Start-Process -FilePath $ShellPath -ArgumentList $childArgs -WindowStyle Hidden | Out-Null
+Start-Sleep -Seconds 60
+''', encoding='utf-8')
+            outcome = self.run_powershell(root, '''
+$evidenceDirectory = $PSScriptRoot
+$outputPath = $PSScriptRoot
+$TimeoutSeconds = 5
+$phase = 'synthetic-timeout-tree'
+$shellPath = $args[1]
+$parentScript = $args[2]
+$childScript = $args[3]
+$lockFile = $args[4]
+$readyFile = $args[5]
+$arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $parentScript + '" "' + $shellPath + '" "' + $childScript + '" "' + $lockFile + '" "' + $readyFile + '"'
+$accepted = $true
+$errorMessage = ''
+try {
+    Invoke-FixtureEditor -Executable $shellPath -Arguments $arguments -Phase $phase
+} catch {
+    $accepted = $false
+    $errorMessage = $_.Exception.Message
+}
+$receipt = Get-Content -LiteralPath (Join-Path $evidenceDirectory ($phase + '-process.json')) -Raw | ConvertFrom-Json
+$childStarted = Test-Path -LiteralPath $readyFile -PathType Leaf
+$childPid = if ($childStarted) { [int](Get-Content -LiteralPath $readyFile -Raw).Trim() } else { 0 }
+$childAlive = if ($childPid -gt 0) { $null -ne (Get-Process -Id $childPid -ErrorAction SilentlyContinue) } else { $false }
+[pscustomobject]@{
+    accepted = $accepted
+    error = $errorMessage
+    pid = $receipt.pid
+    timedOut = $receipt.timedOut
+    completedUtc = $receipt.completedUtc
+    childStarted = $childStarted
+    childAlive = $childAlive
+} | ConvertTo-Json -Depth 4 -Compress
+''', [self.powershell, str(parent_script), str(child_script), str(lock_file), str(ready_file)])
+        self.assertFalse(outcome['accepted'])
+        self.assertIn('timeout', outcome['error'].lower())
+        self.assertGreater(outcome['pid'], 0)
+        self.assertTrue(outcome['timedOut'])
+        self.assertTrue(outcome['completedUtc'])
+        self.assertTrue(outcome['childStarted'], 'Grandchild lock holder did not start before timeout')
+        self.assertFalse(outcome['childAlive'], 'Grandchild process survived timeout cleanup')
+
 
 if __name__=='__main__':unittest.main()

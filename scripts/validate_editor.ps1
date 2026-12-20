@@ -127,7 +127,19 @@ function Invoke-FixtureEditor {
     }
     $process = $null
     try {
-        $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -WorkingDirectory $outputPath -WindowStyle Hidden -PassThru
+        # Start-Process reparses a single ArgumentList string through the shell
+        # on Windows. That can leave hidden PowerShell fixtures alive after the
+        # caller observes the process as finished. Start the owned process
+        # directly so its handle and exit state stay bound to this invocation.
+        $startInfo = [Diagnostics.ProcessStartInfo]::new()
+        $startInfo.FileName = $Executable
+        $startInfo.Arguments = $Arguments
+        $startInfo.WorkingDirectory = $outputPath
+        $startInfo.UseShellExecute = $false
+        $startInfo.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::new()
+        $process.StartInfo = $startInfo
+        if (-not $process.Start()) { throw "Could not start ${Phase}: $Executable" }
         $receipt.pid = $process.Id
         Write-JsonFile $receipt $receiptPath
         Write-Host "$Phase started (PID $($process.Id)); log: $evidenceDirectory"
@@ -145,9 +157,25 @@ function Invoke-FixtureEditor {
             if (-not $process.HasExited) {
                 # Only this invocation's live PID and descendants are targeted.
                 # No shell, wildcard name, or enumeration of unrelated Editors.
-                & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Null
-                $process.WaitForExit(10000) | Out-Null
+                # .NET Core supports killing the owned process tree without
+                # spawning another command interpreter. Windows PowerShell
+                # falls back to taskkill because its framework lacks this
+                # overload.
+                $killTree = $process.GetType().GetMethod('Kill', [type[]]@([bool]))
+                if ($null -ne $killTree) {
+                    $killTree.Invoke($process, @($true)) | Out-Null
+                }
+                else {
+                    & (Join-Path $env:SystemRoot 'System32/taskkill.exe') /PID $process.Id /T /F | Out-Null
+                }
+                if (-not $process.WaitForExit(10000)) {
+                    throw "$Phase process did not terminate after forced cleanup"
+                }
             }
+            # Complete the parameterless wait before reading ExitCode and
+            # disposing the handle. This closes the race between process exit
+            # notification and the final temporary-directory cleanup.
+            $process.WaitForExit()
             $process.Refresh()
             if ($process.HasExited) { $receipt.exitCode = $process.ExitCode }
         }

@@ -185,7 +185,7 @@ class BuildPluginTests(unittest.TestCase):
         core = source / 'ThirdParty/AuroraViewCore'
         write(core / 'bridge.js', '// bridge asset fixture\n')
         write(core / 'LICENSE', 'MIT License\nfixture\n')
-        manifest = {'license': 'MIT', 'repository': 'https://github.com/try-auroraview/auroraview',
+        manifest = {'license': 'MIT', 'repository': 'https://github.com/try-auroraview/auroraview-web-sdk',
             'commit': '0' * 40, 'files': {'bridge.js': {
             'sha256': hashlib.sha256((core / 'bridge.js').read_bytes()).hexdigest()}}}
         write(core / 'manifest.json', json.dumps(manifest))
@@ -193,7 +193,7 @@ class BuildPluginTests(unittest.TestCase):
         write(sdk / 'auroraview.js', '// synthetic public SDK fixture\n')
         write(sdk / 'LICENSE', 'MIT License\nfixture\n')
         write(sdk / 'manifest.json', json.dumps({'schema_version': 1, 'package': '@auroraview/sdk',
-            'version': '0.0.0', 'repository': 'https://github.com/try-auroraview/auroraview',
+              'version': '0.0.0', 'repository': 'https://github.com/try-auroraview/auroraview-web-sdk',
             'commit': '0' * 40, 'target': 'chrome59', 'files': {
                 name: {'sha256': hashlib.sha256((sdk / name).read_bytes()).hexdigest()}
                 for name in ('auroraview.js', 'LICENSE')}}))

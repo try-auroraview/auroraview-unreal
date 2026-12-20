@@ -12,9 +12,9 @@
     ]
   },
   "upstream": {
-    "repository": "https://github.com/try-auroraview/auroraview",
-    "commit": "cd280acb13831632ef4526e58b9601fb058e2f99",
-    "manifest_sha256": "460d65339860c991314dccb6a84f401c1b52c7e5171764dd0942e0cc19e89514"
+    "repository": "https://github.com/try-auroraview/auroraview-web-sdk",
+    "commit": "499d59822ca95fe288dea4953dab83c9b3dab5a4",
+    "manifest_sha256": "de98fa41f489ec267cc47799e0b16f1173385fc9b52fb2b9b6a2987e57711ac3"
   },
   "files": {
     "event_bridge.js": {

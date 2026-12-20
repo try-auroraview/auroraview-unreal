@@ -42,10 +42,11 @@ window.addEventListener('beforeunload', function () { selection.disconnect(); })
 ```
 
 The bundled SDK is pinned with its source revision, version, hashes and MIT
-notice in `Resources/sdk/manifest.json`. Build it in the shared AuroraView repo
-with `vx just sdk-build-all`, then sync from that clean committed checkout with
-`vx just web-sdk-sync /path/to/auroraview /path/to/esbuild-0.27.2`. This updates
-the public SDK, pinned Core and reproducible UE4 derivatives together.
+notice in `Resources/sdk/manifest.json`. Build it in a clean committed checkout
+of `try-auroraview/auroraview-web-sdk` with `vx bun run build:all`, then sync it
+with `vx just web-sdk-sync /path/to/auroraview-web-sdk /path/to/esbuild-0.27.2`.
+This updates the public SDK, pinned bridge assets and reproducible UE4
+derivatives together.
 UE contains only the native transport;
 RPC state, bounded readiness and owned signals stay in the shared SDK/Core.
 The browser artifact targets Chromium59; application/framework compatibility

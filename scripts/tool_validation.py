@@ -27,7 +27,8 @@ def validate_tools(client, tools, dispatcher, receipt_path, timeout=30, *, sourc
     own finite Client timeout. Cleanup still attempts restoration after expiry.
     A timed-out native mutation is uncertain until a subsequent state readback.
     """
-    from auroraview_dcc_mcp import ClosedError, ContractError
+    from auroraview_unreal.native_tools import contracts
+    ClosedError, ContractError = contracts.ClosedError, contracts.ContractError
 
     duration = validate_timeout(timeout)
     if tools.shared_owner is None or dispatcher is None:

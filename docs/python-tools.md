@@ -9,7 +9,7 @@ The stdlib-only `auroraview_unreal` client supports Python 3.9+ independently of
 
 ## Shared tool declarations
 
-The optional extra consumes the [public 0.1.0 tool-contract preview](https://github.com/try-auroraview/auroraview/releases/tag/auroraview-dcc-mcp-v0.1.0-preview.1). Its wheel URL and SHA-256 are pinned in `python/pyproject.toml`:
+The optional extra consumes the [public 0.1.0 tool-contract preview](https://github.com/try-auroraview/auroraview/releases/tag/auroraview-dcc-mcp-v0.1.0-preview.2). Its wheel URL and SHA-256 are pinned in `python/pyproject.toml`:
 
 ```powershell
 uv pip install "./python[dcc-mcp]"

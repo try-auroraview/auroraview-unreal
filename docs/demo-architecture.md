@@ -53,7 +53,7 @@ The listener is opt-in and loopback-only. Its private token grants trusted local
 
 ## Shared DCC-MCP backend boundary
 
-The optional shared consumer uses the public [`auroraview-dcc-mcp` 0.1.0 preview](https://github.com/try-auroraview/auroraview/releases/tag/auroraview-dcc-mcp-v0.1.0-preview.1). `Tool` declares schemas, annotations and synchronous business handlers; `ToolSet.borrow()` supplies tool listing, calls and removable subscriptions. `NativeToolBinding` publishes those declarations through the existing Unreal parent-IPC connection. The default demo retains its standard-library-only provider.
+The optional shared consumer uses the public [`auroraview-dcc-mcp` 0.1.0 preview](https://github.com/try-auroraview/auroraview/releases/tag/auroraview-dcc-mcp-v0.1.0-preview.2). `Tool` declares schemas, annotations and synchronous business handlers; `ToolSet.borrow()` supplies tool listing, calls and removable subscriptions. `NativeToolBinding` publishes those declarations through the existing Unreal parent-IPC connection. The default demo retains its standard-library-only provider.
 
 Shared tool calls and event delivery run on the thread that created the `ToolSet`. Native SDK callbacks arrive on bounded workers, so `--shared-tools` dispatches them through the launcher's existing main loop. It creates no additional thread, event loop, server or registry. Closing the binding revokes queued work, unregisters only its own native tools and releases its borrowed session. It does not close the `ToolSet`, client or a borrowed server. The demo closes its own `ToolSet` separately when the host session ends.
 

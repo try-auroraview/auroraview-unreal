@@ -18,7 +18,7 @@ See the [complete demo guide](docs/live-demo.md) for packaged offline launches, 
 
 ## Integrate your tools
 
-The source/build matrix matches dcc-mcp-unreal: **4.18, 4.26, 5.5, 5.7 and 5.8**. Each engine requires its own build and acceptance receipts; admission to the matrix alone does not certify compatibility.
+The Win64 build matrix covers **4.18, 4.26, 5.5, 5.7, 5.8 and 5.9**. Each version needs separate build, runtime and rendered browser results. The integration reuses Unreal's WebBrowser and CEF. DCC Buddy's native MCP and Canvas tools have their own availability checks.
 
 The Runtime module owns WebBrowser/CEF views, the unchanged AuroraView Core `call` / `invoke` / result / event bridge, GameThread dispatch and optional authenticated loopback communication. The Editor module adds native docking, inspector and drag/drop integrations. Existing per-view C++ APIs remain available through the Editor facade.
 
@@ -28,10 +28,8 @@ Every owned document receives the public `@auroraview/sdk` browser build before
 the application fragment. Use `window.AuroraViewSDK.createAuroraView()` in static
 HTML, or import `createAuroraView` from `@auroraview/sdk` in an existing frontend.
 Both use the same client and event emitter per document.
-Before these SDK changes are published, use the pinned source's locally packed
-npm archive for bundled frontends. The registry version number alone does not
-identify this unreleased source. Frontend fragments remain self-contained and
-must obey the host's existing content policy.
+Use the version in `Resources/sdk/manifest.json` for bundled frontends. Frontend
+fragments remain self-contained and must obey the host's existing content policy.
 
 ```javascript
 var client = window.AuroraViewSDK.createAuroraView();
@@ -42,9 +40,10 @@ window.addEventListener('beforeunload', function () { selection.disconnect(); })
 ```
 
 The bundled SDK is pinned with its source revision, version, hashes and MIT
-notice in `Resources/sdk/manifest.json`. Build it in the shared AuroraView repo
-with `vx just sdk-build-all`, then sync from that clean committed checkout with
-`vx just web-sdk-sync /path/to/auroraview /path/to/esbuild-0.27.2`. This updates
+notice in `Resources/sdk/manifest.json`. Check out the matching `sdk-vVERSION` tag
+from [auroraview-web-sdk](https://github.com/try-auroraview/auroraview-web-sdk)
+and run `vx just web-sdk-sync /path/to/auroraview-web-sdk /path/to/esbuild-0.27.2`.
+The sync builds the browser client and injection scripts together. This updates
 the public SDK, pinned Core and reproducible UE4 derivatives together.
 UE contains only the native transport;
 RPC state, bounded readiness and owned signals stay in the shared SDK/Core.

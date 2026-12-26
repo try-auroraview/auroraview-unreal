@@ -1,6 +1,6 @@
 # Unreal version policy
 
-The explicit Win64 source/build matrix matches dcc-mcp-unreal: **4.18, 4.26, 5.5, 5.7 and 5.8**. Runtime and Editor modules are separate. Other versions/platforms remain outside this matrix until their own compilation and acceptance are added.
+The Win64 build candidates are **4.18, 4.26, 5.5, 5.7, 5.8 and 5.9**. Runtime and Editor modules are separate. Other versions and platforms need independent compilation and acceptance. DCC Buddy's tool coverage and AuroraView's embedded browser checks are separate.
 
 | Candidate | Local installed patch | Editor target | Embedded Editor Python | Browser bridge |
 | --- | --- | --- | --- | --- |
@@ -9,6 +9,7 @@ The explicit Win64 source/build matrix matches dcc-mcp-unreal: **4.18, 4.26, 5.5
 | 5.5 | 5.5.4 | UnrealEditor | Optional PythonScriptPlugin | Original pinned Core |
 | 5.7 | 5.7.4 | UnrealEditor | Optional PythonScriptPlugin | Original pinned Core |
 | 5.8 | 5.8.1 | UnrealEditor | Optional PythonScriptPlugin | Original pinned Core |
+| 5.9 | 5.9.0 | UnrealEditor | Optional PythonScriptPlugin | Original pinned Core |
 
 These are current inventory facts, not acceptance results for a future commit. Inspect each build receipt and Automation/Game report for the exact source/engine tested. Never reuse DLLs across minors or BuildIds, even when C++ signatures or CEF versions match.
 

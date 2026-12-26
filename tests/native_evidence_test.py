@@ -273,7 +273,7 @@ ConvertTo-Json -InputObject $outcomes -Depth 12 -Compress
 
     def test_ue5_still_requires_its_inprocess_counter(self):
         cases = []
-        for version in ('5.5', '5.7', '5.8'):
+        for version in ('5.5', '5.7', '5.8', '5.9'):
             report = self.report(version)
             cases.append((version + '-complete', version, copy.deepcopy(report), True))
             del report['inProcess']

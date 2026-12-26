@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        engine: ['4.18', '4.26', '5.5', '5.7', '5.8']
+        engine: ['4.18', '4.26', '5.5', '5.7', '5.8', '5.9']
     env:
       UE_ROOT: F:\UE\UE_${{ matrix.engine }}
     steps:

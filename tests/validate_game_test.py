@@ -322,7 +322,7 @@ class PackagedGameGuards(unittest.TestCase):
                 parser = configparser.RawConfigParser(strict=False)
                 parser.optionxform = str
                 parser.read_string(text)
-                if version == '5.8':
+                if version in ('5.8', '5.9'):
                     self.assertEqual(parser['DerivedDataCacheGraphs']['AuroraViewValidationDDC'],
                                      '(AuroraViewValidationLocal)')
                     nodes = dict(parser['DerivedDataCacheStores'])
@@ -614,14 +614,14 @@ class GameExecutionPolicyTests(unittest.TestCase):
         self.assertNotIn('-NullRHI', arguments)
 
     def test_other_admitted_versions_preserve_null_rhi_acceptance(self):
-        for version in ['4.18', '4.26', '5.7', '5.8']:
+        for version in ['4.18', '4.26', '5.7', '5.8', '5.9']:
             with self.subTest(version=version):
                 mode, arguments = validator.game_execution_policy(version, False)
                 self.assertEqual(mode, 'null_rhi')
                 self.assertEqual(arguments, ['-NullRHI'])
 
     def test_rendered_browser_gate_remains_interactive_for_every_version(self):
-        for version in ['4.18', '4.26', '5.5', '5.7', '5.8']:
+        for version in ['4.18', '4.26', '5.5', '5.7', '5.8', '5.9']:
             with self.subTest(version=version):
                 mode, arguments = validator.game_execution_policy(version, True)
                 self.assertEqual(mode, 'rendered_browser')

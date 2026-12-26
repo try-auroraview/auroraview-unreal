@@ -1,6 +1,6 @@
 # Build and validate locally
 
-The explicit Win64 source/build candidates are UE **4.18, 4.26, 5.5, 5.7 and 5.8**, in both Editor and Game targets. Use an existing authorized installed engine and its supported Visual Studio/Windows SDK. No script installs Unreal or changes shared engine/user configuration.
+The explicit Win64 source/build candidates are UE **4.18, 4.26, 5.5, 5.7, 5.8 and 5.9**, in both Editor and Game targets. Use an existing authorized installed engine and its supported Visual Studio/Windows SDK. No script installs Unreal or changes shared engine/user configuration.
 
 ## Source contracts
 

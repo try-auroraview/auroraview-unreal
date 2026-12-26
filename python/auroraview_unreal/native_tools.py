@@ -6,10 +6,27 @@ or tool registry. Import this module only when the dcc-mcp extra is installed.
 """
 
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
+from importlib.metadata import PackageNotFoundError, metadata
 import math
 import threading
 
-from auroraview_dcc_mcp import CleanupError, ClosedError, ThreadError, ToolSet
+try:
+    _shared_package = metadata("auroraview-mcp")
+except PackageNotFoundError:
+    import auroraview_dcc_mcp as contracts
+else:
+    # The older PyPI server uses this distribution name with a different API.
+    if "Repository, https://github.com/try-auroraview/auroraview-mcp" not in (
+        _shared_package.get_all("Project-URL") or []
+    ):
+        raise ImportError("Expected the shared tool contracts from try-auroraview/auroraview-mcp")
+    import auroraview_mcp as contracts
+
+CONTRACT_PACKAGE = contracts.__name__.replace("_", "-")
+CleanupError = contracts.CleanupError
+ClosedError = contracts.ClosedError
+ThreadError = contracts.ThreadError
+ToolSet = contracts.ToolSet
 
 
 class NativeToolBinding:

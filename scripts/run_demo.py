@@ -557,7 +557,7 @@ def main():
     parser.add_argument('--reuse', action='store_true', help='Reuse unchanged prepared build output')
     parser.add_argument('--prepare-only', action='store_true')
     parser.add_argument('--shared-tools', action='store_true',
-                        help='Use the explicitly installed public auroraview-dcc-mcp 0.1.0 tool contracts')
+                        help='Use the explicitly installed AuroraView tool contracts')
     parser.add_argument('--validate-tools', action='store_true',
                         help='Validate the public borrowed tools and native/event readback after readiness')
     parser.add_argument('--validation-timeout', type=float, default=30,

@@ -35,7 +35,7 @@ def main():
     compatibility = (ROOT / 'Source/AuroraViewRuntime/Public/AuroraViewCompatibility.h').read_text()
     for marker in ['!PLATFORM_WINDOWS', 'ENGINE_MAJOR_VERSION == 4', 'ENGINE_MINOR_VERSION == 18',
                    'ENGINE_MINOR_VERSION == 26', 'ENGINE_MAJOR_VERSION == 5',
-                   'ENGINE_MINOR_VERSION == 5', 'ENGINE_MINOR_VERSION == 7', 'ENGINE_MINOR_VERSION == 8',
+                   'ENGINE_MINOR_VERSION == 5', 'ENGINE_MINOR_VERSION == 7', 'ENGINE_MINOR_VERSION == 8', 'ENGINE_MINOR_VERSION == 9',
                    '#error AuroraView supports']:
         assert marker in compatibility, marker
     checks.append('build_dependencies_and_explicit_version_gate')

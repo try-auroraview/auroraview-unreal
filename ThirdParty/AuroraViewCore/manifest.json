@@ -1,14 +1,14 @@
 {
-  "repository": "https://github.com/try-auroraview/auroraview",
-  "commit": "cd280acb13831632ef4526e58b9601fb058e2f99",
+  "repository": "https://github.com/try-auroraview/auroraview-web-sdk",
+  "commit": "87fb07969cc6d64784999fea14f524af1d58d1ff",
   "license": "MIT",
   "files": {
     "event_bridge.js": {
-      "source": "crates/auroraview-core/src/assets/js/core/event_bridge.js",
-      "sha256": "fad276eb0f4aa92531c0a8454780dde0f12ee9db2e8f26a473176376da37754a"
+      "source": "assets/core/event_bridge.js",
+      "sha256": "1e7124f446320535afe87987d05409804b35f0c842844a12a6a24c887c67b722"
     },
     "bridge_stub.js": {
-      "source": "crates/auroraview-core/src/assets/js/core/bridge_stub.js",
+      "source": "assets/core/bridge_stub.js",
       "sha256": "0bb295640f39a6c831583d74602876a35eafa82e342ada5c18325d021dcc15cb"
     }
   }

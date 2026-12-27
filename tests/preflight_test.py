@@ -40,7 +40,7 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(result['status'], 'inventory_pass_compile_pending')
             self.assertEqual(result['unreal_compile'], 'not_run')
             self.assertEqual(result['unreal_ui'], 'not_run')
-            for major, minor in [(4,18),(4,26),(5,5),(5,7),(5,8)]:
+            for major, minor in [(4,18),(4,26),(5,5),(5,7),(5,8),(5,9)]:
                 with self.subTest(major=major, minor=minor):
                     version.write_text(json.dumps({'MajorVersion':major, 'MinorVersion':minor}))
                     target = 'UE4Editor' if major == 4 else 'UnrealEditor'
@@ -50,7 +50,7 @@ class PreflightTests(unittest.TestCase):
                     self.assertEqual(result['unreal_game_compile'], 'not_run')
                     self.assertEqual(result['packaged_game'], 'not_run')
                     self.assertEqual('-StrictIncludes' in result['build_command_template'], (major,minor) != (4,18))
-            for major, minor in [(4,19),(4,27),(5,3),(5,6),(5,9),(6,0)]:
+            for major, minor in [(4,19),(4,27),(5,3),(5,6),(5,10),(6,0)]:
                 with self.subTest(major=major, minor=minor):
                     version.write_text(json.dumps({'MajorVersion':major, 'MinorVersion':minor}))
                     result = preflight.inspect(root)

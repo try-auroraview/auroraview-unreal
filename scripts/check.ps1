@@ -43,6 +43,7 @@ try {
     foreach ($test in @(
         'scripts/verify_source.py',
         'tests/preflight_test.py',
+        'tests/sync_web_sdk_test.py',
         'tests/build_plugin_test.py',
         'tests/validate_game_test.py',
         'tests/python_client_test.py',

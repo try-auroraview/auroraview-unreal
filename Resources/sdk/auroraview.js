@@ -305,6 +305,14 @@ var AuroraViewSDK = (() => {
         bridge.send_event(event, data);
       }
     }
+    command(cmd, payload) {
+      var _a, _b;
+      (_b = (_a = window.auroraview) == null ? void 0 : _a.command) == null ? void 0 : _b.call(_a, cmd, payload);
+    }
+    startResize(direction) {
+      var _a, _b;
+      (_b = (_a = window.auroraview) == null ? void 0 : _a.startResize) == null ? void 0 : _b.call(_a, direction);
+    }
     on(event, handler) {
       return this.events.on(event, handler);
     }

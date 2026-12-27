@@ -128,7 +128,7 @@ def configure_project_cache(project, version):
         raise build_plugin.BuildError('UE4 cache paths are limited to 119 characters; use a shorter output directory')
     local = ('Type=FileSystem,ReadOnly=false,Clean=false,Flush=false,DeleteUnused=false,'
              'Path="%GAMEDIR%' + DDC_DIRECTORY + '"')
-    if version == '5.8':
+    if version in ('5.8', '5.9'):
         graph = ('\n[DerivedDataCacheGraphs]\n' + DDC_GRAPH + '=(AuroraViewValidationLocal)\n'
                  '[DerivedDataCacheStores]\nAuroraViewValidationLocal=(' + local + ')\n')
         syntax = 'cache_stores'

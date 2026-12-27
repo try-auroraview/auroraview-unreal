@@ -9,14 +9,13 @@ def require_shared_tools():
     """Load the explicitly installed public consumer package, without a server."""
     try:
         from importlib.metadata import version
-        from auroraview_dcc_mcp import Tool, ToolSet
-        from auroraview_unreal.native_tools import NativeToolBinding
-        installed = version('auroraview-dcc-mcp')
+        from auroraview_unreal.native_tools import CONTRACT_PACKAGE, NativeToolBinding, contracts
+        installed = version(CONTRACT_PACKAGE)
     except ImportError as error:
-        raise ValueError('Install the pinned auroraview-unreal[dcc-mcp] extra before using --shared-tools') from error
+        raise ValueError('Install the pinned auroraview-unreal[dcc-mcp] extra or the shared contract wheel before using --shared-tools') from error
     if installed != '0.1.0':
-        raise ValueError('The shared demo requires auroraview-dcc-mcp 0.1.0')
-    return Tool, ToolSet, NativeToolBinding, installed
+        raise ValueError('The shared demo requires the AuroraView tool contracts 0.1.0')
+    return contracts.Tool, contracts.ToolSet, NativeToolBinding, CONTRACT_PACKAGE, installed
 
 SCENE_CLASS = '/Script/AuroraViewGameFixture.AuroraViewDemoScene'
 
@@ -152,7 +151,7 @@ class DemoTools:
         return self.client.on(event, deliver)
 
     def _register_shared(self, registration_timeout=None):
-        Tool, ToolSet, NativeToolBinding, installed = self.shared_api
+        Tool, ToolSet, NativeToolBinding, package, installed = self.shared_api
         empty = {'type': 'object', 'properties': {}, 'additionalProperties': False}
         number = {'type': 'number', 'minimum': -1000000, 'maximum': 1000000}
         state = {'type': 'object', 'properties': {
@@ -183,7 +182,7 @@ class DemoTools:
         self.shared_binding = NativeToolBinding(client, self.shared_owner,
                                                dispatch=self.dispatcher)
         self.shared_binding.register()
-        self.record('shared.tools.registered', {'package': 'auroraview-dcc-mcp',
+        self.record('shared.tools.registered', {'package': package,
                                                'version': installed,
                                                'service_created': False,
                                                'tools': [tool.name for tool in declarations]})

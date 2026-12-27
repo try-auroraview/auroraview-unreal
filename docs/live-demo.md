@@ -79,6 +79,7 @@ The previously merged integration compiled Editor, Development and Shipping targ
 | 5.5 | Pending native validation | Pending native validation | Pending |
 | 5.7 | Pending native validation | Pending native validation | Pending |
 | 5.8 | Pending native validation | Pending native validation | Pending |
+| 5.9 | Pending native validation | Pending native validation | Pending |
 
 Screenshots and recordings will be added only from real host runs, with engine/context and source identity. Public media will live under `docs/media/live-demo/` or a verified release asset. There are no generated or placeholder screenshots in this guide.
 

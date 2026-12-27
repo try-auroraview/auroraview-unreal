@@ -5,6 +5,7 @@ BUILD="$(mktemp -d)"
 trap 'rm -rf "$BUILD"' EXIT
 python3 "$ROOT/scripts/verify_source.py"
 python3 "$ROOT/tests/preflight_test.py"
+python3 "$ROOT/tests/sync_web_sdk_test.py"
 python3 "$ROOT/tests/build_plugin_test.py"
 python3 "$ROOT/tests/validate_game_test.py"
 python3 "$ROOT/tests/python_client_test.py"

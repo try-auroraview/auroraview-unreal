@@ -10,8 +10,8 @@
 
 // The build matrix is an explicit admission contract, not a claim that every
 // intermediate engine or a different platform has been validated.
-#if !PLATFORM_WINDOWS || !((ENGINE_MAJOR_VERSION == 4 && (ENGINE_MINOR_VERSION == 18 || ENGINE_MINOR_VERSION == 26)) || (ENGINE_MAJOR_VERSION == 5 && (ENGINE_MINOR_VERSION == 5 || ENGINE_MINOR_VERSION == 7 || ENGINE_MINOR_VERSION == 8)))
-#error AuroraView supports the Win64 UE 4.18, 4.26, 5.5, 5.7 and 5.8 build matrix only.
+#if !PLATFORM_WINDOWS || !((ENGINE_MAJOR_VERSION == 4 && (ENGINE_MINOR_VERSION == 18 || ENGINE_MINOR_VERSION == 26)) || (ENGINE_MAJOR_VERSION == 5 && (ENGINE_MINOR_VERSION == 5 || ENGINE_MINOR_VERSION == 7 || ENGINE_MINOR_VERSION == 8 || ENGINE_MINOR_VERSION == 9)))
+#error AuroraView supports the Win64 UE 4.18, 4.26, 5.5, 5.7, 5.8 and 5.9 build matrix only.
 #endif
 
 namespace AuroraViewCompatibility

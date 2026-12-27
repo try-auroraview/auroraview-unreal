@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SUPPORTED_VERSIONS = ('4.18', '4.26', '5.5', '5.7', '5.8')
+SUPPORTED_VERSIONS = ('4.18', '4.26', '5.5', '5.7', '5.8', '5.9')
 HEADERS = [
     'Source/Runtime/WebBrowser/Public/SWebBrowser.h',
     'Source/Runtime/WebBrowser/Public/IWebBrowserWindow.h',

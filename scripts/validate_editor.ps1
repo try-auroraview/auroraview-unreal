@@ -62,7 +62,7 @@ function Get-ReportCounter {
 }
 
 function Assert-AutomationReport {
-    param([string]$Path, [ValidateSet('4.18', '4.26', '5.5', '5.7', '5.8')][string]$EngineVersion)
+    param([string]$Path, [ValidateSet('4.18', '4.26', '5.5', '5.7', '5.8', '5.9')][string]$EngineVersion)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "No Automation index.json was produced: $Path"
     }
@@ -207,7 +207,7 @@ foreach ($protected in @($enginePath, $packagePath, (Split-Path -Parent $PSScrip
 $versionPath = Join-Path $enginePath 'Engine/Build/Build.version'
 $version = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
 $engineVersion = "$($version.MajorVersion).$($version.MinorVersion)"
-if ($engineVersion -notin @('4.18', '4.26', '5.5', '5.7', '5.8')) { throw 'Engine is outside the supported validation matrix' }
+if ($engineVersion -notin @('4.18', '4.26', '5.5', '5.7', '5.8', '5.9')) { throw 'Engine is outside the supported validation matrix' }
 $editorTarget = if ($version.MajorVersion -eq 4) { 'UE4Editor' } else { 'UnrealEditor' }
 if (-not (Test-Path -LiteralPath (Join-Path $enginePath 'Engine/Build/InstalledBuild.txt') -PathType Leaf)) {
     throw 'EngineRoot must be an installed Unreal Engine build'

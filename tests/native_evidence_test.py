@@ -273,7 +273,7 @@ ConvertTo-Json -InputObject $outcomes -Depth 12 -Compress
 
     def test_ue5_still_requires_its_inprocess_counter(self):
         cases = []
-        for version in ('5.5', '5.7', '5.8'):
+        for version in ('5.5', '5.7', '5.8', '5.9'):
             report = self.report(version)
             cases.append((version + '-complete', version, copy.deepcopy(report), True))
             del report['inProcess']
@@ -418,7 +418,9 @@ Start-Sleep -Seconds 60
             outcome = self.run_powershell(root, '''
 $evidenceDirectory = $PSScriptRoot
 $outputPath = $PSScriptRoot
-$TimeoutSeconds = 5
+# Use the minimum supported production timeout. Two cold Windows shell
+# launches must both finish before the independent lock can be observed.
+$TimeoutSeconds = 30
 $phase = 'synthetic-timeout-tree'
 $shellPath = $args[1]
 $parentScript = $args[2]

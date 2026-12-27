@@ -49,6 +49,10 @@ public:
     // A registered ID cannot be rebound while its view is open.
     bool RegisterDocked(FName Id, const FString& TrustedHtmlFragment, const FText& Title,
         FString& OutError, FAuroraViewDockContent ContentFactory = {});
+    // Set the trusted, verified bundle files on a registered, closed dock.
+    // Each opening gets a private asset URL in window.auroraviewAssetBaseUrl.
+    bool SetDockedAssets(FName Id, TMap<FString, TArray<uint8>> Assets, FString& OutError);
+    static int32 GetPackagedDockMessageLimit();
     bool OpenDocked(FName Id, FString& OutError);
     // Editor control convenience: register a closed view or reuse its current
     // native tab. Changing live content requires an explicit Close first.
